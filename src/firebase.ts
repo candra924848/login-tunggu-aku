@@ -1,6 +1,6 @@
 import { getAnalytics, isSupported, type Analytics } from 'firebase/analytics';
 import { initializeApp } from 'firebase/app';
-import { GoogleAuthProvider, OAuthProvider, getAuth } from 'firebase/auth';
+import { GoogleAuthProvider, getAuth } from 'firebase/auth';
 import { doc, getDocFromServer, getFirestore } from 'firebase/firestore';
 
 const firebaseConfig = {
@@ -33,11 +33,6 @@ if (typeof window !== 'undefined') {
 
 export const googleProvider = new GoogleAuthProvider();
 googleProvider.setCustomParameters({ prompt: 'select_account' });
-
-export const appleProvider = new OAuthProvider('apple.com');
-appleProvider.addScope('email');
-appleProvider.addScope('name');
-appleProvider.setCustomParameters({ locale: 'id_ID' });
 
 export enum OperationType {
   CREATE = 'create',
@@ -112,46 +107,22 @@ export function translateFirebaseError(error: unknown): string {
   const message = error instanceof Error ? error.message : String(error);
 
   if (code === 'auth/popup-closed-by-user' || code === 'auth/cancelled-popup-request') {
-    return 'Jendela login ditutup sebelum selesai.';
+    return 'Jendela login Google ditutup sebelum selesai.';
   }
   if (code === 'auth/popup-blocked') {
-    return 'Pop-up login diblokir oleh peramban. Izinkan pop-up untuk situs ini lalu coba lagi.';
+    return 'Pop-up login Google diblokir oleh peramban. Izinkan pop-up untuk situs ini lalu coba lagi.';
   }
   if (code === 'auth/unauthorized-domain') {
     return 'Domain situs ini belum terdaftar di Firebase Console (Authentication → Settings → Authorized domains).';
   }
   if (code === 'auth/operation-not-allowed') {
-    return 'Metode login ini (Google, Apple, atau Nomor Telepon) belum diaktifkan di Firebase Console (Authentication → Sign-in method).';
-  }
-  if (code === 'auth/account-exists-with-different-credential') {
-    return 'Akun ini sudah terdaftar menggunakan metode login lain (misalnya Google atau Apple). Silakan masuk dengan metode sebelumnya.';
-  }
-  if (code === 'auth/invalid-phone-number') {
-    return 'Format nomor telepon tidak valid. Gunakan awalan 08… atau kode negara seperti +628…';
-  }
-  if (code === 'auth/missing-verification-code' || code === 'auth/invalid-verification-code') {
-    return 'Kode OTP yang dimasukkan salah. Periksa kembali SMS Anda.';
-  }
-  if (code === 'auth/code-expired') {
-    return 'Kode OTP sudah kedaluwarsa. Silakan kirim ulang kode baru.';
-  }
-  if (code === 'auth/too-many-requests') {
-    return 'Terlalu banyak percobaan dalam waktu singkat. Tunggu beberapa menit lalu coba lagi.';
-  }
-  if (code === 'auth/quota-exceeded') {
-    return 'Kuota pengiriman SMS Firebase sementara penuh. Coba lagi nanti atau gunakan akun Google/Apple.';
-  }
-  if (code === 'auth/billing-not-enabled') {
-    return 'Pengiriman SMS sungguhan memerlukan paket Blaze di Firebase Console, atau gunakan nomor uji di Authentication → Sign-in method → Phone.';
-  }
-  if (code === 'auth/captcha-check-failed' || code === 'auth/missing-recaptcha-token') {
-    return 'Verifikasi keamanan reCAPTCHA gagal. Muat ulang halaman lalu coba kembali.';
+    return 'Login Google belum diaktifkan di Firebase Console (Authentication → Sign-in method → Google).';
   }
   if (code === 'auth/network-request-failed') {
     return 'Koneksi internet bermasalah. Periksa jaringan Anda lalu coba lagi.';
   }
   if (code === 'permission-denied' || message.toLowerCase().includes('insufficient permissions')) {
-    return 'Akses Firestore ditolak. Pastikan aturan keamanan terbaru dari file firestore.rules sudah diterapkan di Firebase Console.';
+    return 'Akses Firestore ditolak. Pastikan aturan keamanan di file firestore.rules sudah diterapkan di Firebase Console.';
   }
   if (code === 'unavailable' || message.toLowerCase().includes('offline')) {
     return 'Tidak dapat terhubung ke Firestore saat ini. Pastikan database Firestore sudah dibuat di Firebase Console.';
