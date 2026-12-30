@@ -3,18 +3,7 @@ rules_version = '2';
 service cloud.firestore {
   match /databases/{database}/documents {
     function isSignedIn() {
-      return request.auth != null && (
-        request.auth.token.email is string ||
-        request.auth.token.phone_number is string
-      );
-    }
-
-    function hasEmail() {
       return request.auth != null && request.auth.token.email is string;
-    }
-
-    function hasPhone() {
-      return request.auth != null && request.auth.token.phone_number is string;
     }
 
     function userEmail() {
@@ -22,37 +11,25 @@ service cloud.firestore {
     }
 
     function isAuthor() {
-      return hasEmail()
+      return isSignedIn()
         && request.auth.token.email_verified == true
         && userEmail() == 'candra924848@gmail.com';
     }
 
-    function isOwner(accessKey) {
-      return isSignedIn() && (
-        (hasEmail() && userEmail() == accessKey) ||
-        (hasPhone() && request.auth.token.phone_number == accessKey)
-      );
+    function isOwner(emailId) {
+      return isSignedIn() && userEmail() == emailId;
     }
 
     function validStatus(s) {
       return s == 'pending' || s == 'approved' || s == 'rejected';
     }
 
-    function validProvider(p) {
-      return p == 'google' || p == 'apple' || p == 'phone';
-    }
-
-    function validBaseFields(data, accessKey) {
+    function validBaseFields(data, emailId) {
       return data.keys().hasAll(['email', 'name', 'message', 'status', 'requestedAt', 'updatedAt'])
-        && data.keys().hasOnly(['email', 'phoneNumber', 'provider', 'uid', 'name', 'message', 'status', 'authorNote', 'requestedAt', 'updatedAt'])
+        && data.keys().hasOnly(['email', 'uid', 'name', 'message', 'status', 'authorNote', 'requestedAt', 'updatedAt'])
         && data.email is string
+        && data.email == emailId
         && data.email.size() <= 254
-        && (
-          (data.email == accessKey && data.email.size() > 0) ||
-          (data.email == '' && 'phoneNumber' in data && data.phoneNumber == accessKey)
-        )
-        && (!('phoneNumber' in data) || (data.phoneNumber is string && data.phoneNumber.size() <= 20))
-        && (!('provider' in data) || validProvider(data.provider))
         && data.name is string
         && data.name.size() >= 1
         && data.name.size() <= 100
@@ -73,15 +50,15 @@ service cloud.firestore {
       allow write: if false;
     }
 
-    // Reading permission records keyed by lowercase email or E.164 phone number
-    match /accessRequests/{accessKey} {
-      allow get: if isAuthor() || isOwner(accessKey);
+    // Reading permission records keyed by lowercase Google email
+    match /accessRequests/{emailId} {
+      allow get: if isAuthor() || isOwner(emailId);
       allow list: if isAuthor();
 
-      // Author can pre-approve any email/phone; reader can only create their own pending request
-      allow create: if validBaseFields(request.resource.data, accessKey) && (
+      // Author can pre-approve any email; reader can only create their own pending request
+      allow create: if validBaseFields(request.resource.data, emailId) && (
         isAuthor() || (
-          isOwner(accessKey)
+          isOwner(emailId)
           && request.resource.data.status == 'pending'
           && request.resource.data.uid == request.auth.uid
           && !('authorNote' in request.resource.data)
@@ -89,9 +66,9 @@ service cloud.firestore {
       );
 
       // Author can approve, reject, or revoke; reader can only re-request from rejected -> pending
-      allow update: if validBaseFields(request.resource.data, accessKey) && (
+      allow update: if validBaseFields(request.resource.data, emailId) && (
         isAuthor() || (
-          isOwner(accessKey)
+          isOwner(emailId)
           && resource.data.status == 'rejected'
           && request.resource.data.status == 'pending'
           && request.resource.data.uid == request.auth.uid
@@ -101,7 +78,7 @@ service cloud.firestore {
       );
 
       // Author can remove any record; reader can withdraw only their own pending request
-      allow delete: if isAuthor() || (isOwner(accessKey) && resource.data.status == 'pending');
+      allow delete: if isAuthor() || (isOwner(emailId) && resource.data.status == 'pending');
     }
 
     // Deny everything else by default
