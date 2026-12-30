@@ -36,5 +36,34 @@ export interface QuoteItem {
 export interface ChapterItem {
   number: string;
   title: string;
+  startPage: number;
+  chapterId?: string;
+  locked?: boolean;
   comingSoon?: boolean;
 }
+
+export interface TextRun {
+  text: string;
+  italic?: boolean;
+}
+
+export type PreviewPageBlock =
+  | {
+      type: 'subheading';
+      text: string;
+    }
+  | {
+      type: 'paragraph';
+      continued?: boolean;
+      runs: TextRun[];
+    };
+
+export interface PreviewPage {
+  page: number;
+  chapterId: string;
+  chapterLabel: string;
+  chapterTitle: string;
+  isChapterStart: boolean;
+  blocks: PreviewPageBlock[];
+}
+

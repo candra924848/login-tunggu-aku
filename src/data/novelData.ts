@@ -2,6 +2,14 @@ import type { ChapterItem, CharacterItem, QuoteItem } from '../types';
 
 export const AUTHOR_EMAIL = 'candra924848@gmail.com';
 export const AUTHOR_NAME = 'Chandra Purna Irawan';
+export const AUTHOR_PEN_NAME = 'Akimitsu';
+export const AUTHOR_INSTAGRAM = '@chandraeveyone';
+export const AUTHOR_INSTAGRAM_URL = 'https://instagram.com/chandraeveyone';
+export const BOOK_PRICE = 'Rp 108.000,-';
+export const PREVIEW_MIN_PAGE = 3;
+export const PREVIEW_MAX_PAGE = 91;
+export const TOTAL_BOOK_PAGES = 231;
+
 export const NOVEL_TITLE = 'Tunggu Aku di Periode Selanjutnya';
 export const NOVEL_SHORT_TITLE = 'Tunggu Aku…';
 export const NOVEL_TAGLINE = 'Tentang kerja keras, kehilangan, dan janji yang menunggu waktunya.';
@@ -80,20 +88,22 @@ export const QUOTES: QuoteItem[] = [
 ];
 
 export const CHAPTERS: ChapterItem[] = [
-  { number: '1', title: 'Iseng yang Kebablasan' },
-  { number: '2', title: 'Dari Cafe ke Gudang' },
-  { number: '3', title: 'Awal Mula Roda Dua' },
-  { number: '4', title: 'Jalan Pintas' },
-  { number: '5', title: 'Lena' },
-  { number: '6', title: 'Telepon Tengah Malam' },
-  { number: '7', title: 'Es Teh dan Nasihat Adik Sepupu' },
-  { number: '8', title: 'Foto Berempat' },
-  { number: '9', title: 'Debu di Dalam Helm' },
-  { number: '10', title: 'Helm Pecah, Sandal Rusak' },
-  { number: '11', title: 'Lama Tak Bersua' },
-  { number: '12', title: 'Yasa dan Ijazah SMA' },
-  { number: '13', title: 'Sidang Lebih Dulu' },
-  { number: '14', title: 'Undangan yang Tak Terjawab' },
-  { number: '15', title: 'Kangen' },
-  { number: '…', title: 'Bab berikutnya segera hadir', comingSoon: true },
+  { number: '—', title: 'Prolog', startPage: 3, chapterId: 'prolog', locked: false },
+  { number: '1', title: 'Iseng yang Kebablasan', startPage: 7, chapterId: 'bab-1', locked: false },
+  { number: '2', title: 'Dari Cafe ke Gudang', startPage: 27, chapterId: 'bab-2', locked: false },
+  { number: '3', title: 'Awal Mula Roda Dua', startPage: 51, chapterId: 'bab-3', locked: false },
+  { number: '4', title: 'Jalan Pintas', startPage: 72, chapterId: 'bab-4', locked: false },
+  { number: '5', title: 'Lena', startPage: 92, locked: true },
+  { number: '6', title: 'Telepon Tengah Malam', startPage: 111, locked: true },
+  { number: '7', title: 'Es Teh dan Nasihat Adik Sepupu', startPage: 121, locked: true },
+  { number: '8', title: 'Foto Berempat', startPage: 130, locked: true },
+  { number: '9', title: 'Debu di Dalam Helm', startPage: 141, locked: true },
+  { number: '10', title: 'Helm Pecah, Sandal Rusak', startPage: 151, locked: true },
+  { number: '11', title: 'Lama Tak Bersua', startPage: 168, locked: true },
+  { number: '12', title: 'Yasa dan Ijazah SMA', startPage: 174, locked: true },
+  { number: '13', title: 'Sidang Lebih Dulu', startPage: 186, locked: true },
+  { number: '14', title: 'Undangan yang Tak Terjawab', startPage: 195, locked: true },
+  { number: '15', title: 'Kangen', startPage: 204, locked: true },
+  { number: '16', title: 'Bioskop dan Dua Boneka', startPage: 218, locked: true },
+  { number: '—', title: 'Profil Penulis', startPage: 230, locked: true },
 ];
