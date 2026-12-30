@@ -5,6 +5,7 @@ export type ThemeMode = 'light' | 'dark';
 export interface AccessRequest {
   id: string;
   email: string;
+  uid?: string | null;
   name: string;
   message: string;
   status: AccessStatus;
@@ -14,8 +15,10 @@ export interface AccessRequest {
 }
 
 export interface AuthSession {
+  uid: string;
   email: string;
   name: string;
+  photoURL?: string;
   role: 'author' | 'reader';
   loggedInAt: string;
 }

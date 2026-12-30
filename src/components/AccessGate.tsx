@@ -1,7 +1,8 @@
 import { useState, type FormEvent } from 'react';
 import {
-  CheckCircle2,
+  AlertCircle,
   Clock3,
+  Loader2,
   LogOut,
   Moon,
   RefreshCw,
@@ -17,15 +18,20 @@ import {
   NOVEL_TITLE,
 } from '../data/novelData';
 import type { AccessRequest, AuthSession, ThemeMode } from '../types';
-import { formatIndonesianDate, isValidEmail, normalizeEmail } from '../utils/accessStore';
+import { formatIndonesianDate, MAX_MESSAGE_LENGTH } from '../utils/accessStore';
 import { BookCover3D } from './BookCover3D';
 
 interface AccessGateProps {
   session: AuthSession | null;
   currentRequest: AccessRequest | null;
+  requestLoaded: boolean;
+  authLoading: boolean;
+  actionLoading: boolean;
+  errorMessage: string | null;
   theme: ThemeMode;
   onToggleTheme: () => void;
-  onSubmitLogin: (email: string, name: string, message: string) => void;
+  onGoogleLogin: () => void;
+  onSubmitRequest: (message: string) => void;
   onReRequest: (requestId: string, message: string) => void;
   onWithdraw: (requestId: string) => void;
   onRefreshStatus: () => void;
@@ -58,48 +64,40 @@ function GoogleMark() {
 export function AccessGate({
   session,
   currentRequest,
+  requestLoaded,
+  authLoading,
+  actionLoading,
+  errorMessage,
   theme,
   onToggleTheme,
-  onSubmitLogin,
+  onGoogleLogin,
+  onSubmitRequest,
   onReRequest,
   onWithdraw,
   onRefreshStatus,
   onLogout,
 }: AccessGateProps) {
-  const [email, setEmail] = useState('');
-  const [name, setName] = useState('');
   const [message, setMessage] = useState('');
-  const [error, setError] = useState('');
   const [retryMessage, setRetryMessage] = useState('');
   const [confirmWithdraw, setConfirmWithdraw] = useState(false);
 
-  const handleLoginSubmit = (e: FormEvent) => {
+  const handleRequestSubmit = (e: FormEvent) => {
     e.preventDefault();
-    const cleanedEmail = normalizeEmail(email);
-    if (!cleanedEmail || !isValidEmail(cleanedEmail)) {
-      setError('Masukkan alamat email Google yang valid.');
-      return;
-    }
-    setError('');
-    onSubmitLogin(cleanedEmail, name, message);
-  };
-
-  const handleFillAuthor = () => {
-    setEmail(AUTHOR_EMAIL);
-    setName(AUTHOR_NAME);
+    onSubmitRequest(message.slice(0, MAX_MESSAGE_LENGTH));
     setMessage('');
-    setError('');
   };
 
   const handleRetrySubmit = (e: FormEvent) => {
     e.preventDefault();
     if (!currentRequest) return;
-    onReRequest(currentRequest.id, retryMessage);
+    onReRequest(currentRequest.id, retryMessage.slice(0, MAX_MESSAGE_LENGTH));
     setRetryMessage('');
   };
 
-  const isPending = session && currentRequest?.status === 'pending';
-  const isRejected = session && currentRequest?.status === 'rejected';
+  const isChecking = authLoading || (session !== null && !requestLoaded);
+  const needsRequest = session !== null && requestLoaded && currentRequest === null && !errorMessage;
+  const isPending = session !== null && currentRequest?.status === 'pending';
+  const isRejected = session !== null && currentRequest?.status === 'rejected';
 
   return (
     <div className="min-h-screen bg-[var(--bg)] text-[var(--ink)] flex flex-col">
@@ -147,56 +145,89 @@ export function AccessGate({
             </div>
 
             <div className="max-w-lg rounded-2xl border border-[var(--line)]/60 bg-[var(--surface-elevated)] p-6 text-[var(--ink)] shadow-[0_24px_56px_rgba(12,9,32,0.34)] sm:p-7">
-              {!session && (
-                <form onSubmit={handleLoginSubmit} noValidate className="flex flex-col gap-4">
+              {errorMessage && (
+                <div
+                  role="alert"
+                  className="mb-4 flex items-start gap-2.5 rounded-lg border border-[var(--status-rejected)]/30 bg-[var(--status-rejected)]/10 p-3 font-sans-ui text-xs leading-relaxed text-[var(--status-rejected)]"
+                >
+                  <AlertCircle className="mt-0.5 h-4 w-4 shrink-0" aria-hidden="true" />
+                  <span>{errorMessage}</span>
+                </div>
+              )}
+
+              {isChecking && (
+                <div className="flex items-center gap-3 py-4 font-sans-ui text-sm text-[var(--muted)]">
+                  <Loader2 className="h-4 w-4 animate-spin text-[var(--accent)]" aria-hidden="true" />
+                  <span>Memeriksa akun dan status izin membaca…</span>
+                </div>
+              )}
+
+              {!authLoading && !session && (
+                <div className="flex flex-col gap-5">
                   <div>
                     <h2 className="font-serif-editorial text-2xl font-semibold italic text-[var(--ink)]">
                       Masuk dengan akun Google
                     </h2>
-                    <p className="font-sans-ui mt-1 text-xs leading-relaxed text-[var(--muted)]">
-                      Setiap pembaca memerlukan izin langsung dari penulis sebelum isi novel dibuka.
+                    <p className="font-sans-ui mt-1.5 text-xs leading-relaxed text-[var(--muted)]">
+                      Masuk menggunakan akun Google Anda untuk mengajukan permohonan membaca. Isi
+                      novel hanya terbuka setelah mendapat izin langsung dari{' '}
+                      <span className="text-[var(--ink)]">{AUTHOR_NAME}</span>.
                     </p>
                   </div>
 
-                  <div className="flex flex-col gap-1.5">
-                    <label
-                      htmlFor="gate-email"
-                      className="font-sans-ui text-xs font-medium text-[var(--ink)]"
-                    >
-                      Alamat email Google
-                    </label>
-                    <input
-                      id="gate-email"
-                      type="email"
-                      autoComplete="email"
-                      required
-                      value={email}
-                      onChange={(e) => {
-                        setEmail(e.target.value);
-                        if (error) setError('');
-                      }}
-                      placeholder="nama@gmail.com"
-                      className="font-sans-ui w-full rounded-lg border border-[var(--line)] bg-[var(--bg)] px-3.5 py-2.5 text-sm text-[var(--ink)] placeholder:text-[var(--muted)]/70 focus:border-[var(--gold)] focus:outline-none"
-                    />
-                  </div>
+                  <button
+                    type="button"
+                    disabled={actionLoading}
+                    onClick={onGoogleLogin}
+                    className="font-sans-ui inline-flex w-full cursor-pointer items-center justify-center gap-2.5 rounded-full bg-[#1c1747] px-5 py-3 text-sm font-medium text-[#fff3d6] transition-colors duration-200 hover:bg-[#2c2564] disabled:cursor-not-allowed disabled:opacity-70 dark:bg-[#f6c67a] dark:text-[#1b1634] dark:hover:bg-[#ffd58f]"
+                  >
+                    {actionLoading ? (
+                      <Loader2 className="h-4 w-4 animate-spin" aria-hidden="true" />
+                    ) : (
+                      <GoogleMark />
+                    )}
+                    {actionLoading ? 'Menghubungkan ke Google…' : 'Masuk dengan Google'}
+                  </button>
 
-                  <div className="flex flex-col gap-1.5">
-                    <label
-                      htmlFor="gate-name"
-                      className="font-sans-ui text-xs font-medium text-[var(--ink)]"
-                    >
-                      Nama panggilan atau lengkap{' '}
-                      <span className="font-normal text-[var(--muted)]">(opsional)</span>
-                    </label>
-                    <input
-                      id="gate-name"
-                      type="text"
-                      autoComplete="name"
-                      value={name}
-                      onChange={(e) => setName(e.target.value)}
-                      placeholder="Contoh: Rina Sari"
-                      className="font-sans-ui w-full rounded-lg border border-[var(--line)] bg-[var(--bg)] px-3.5 py-2.5 text-sm text-[var(--ink)] placeholder:text-[var(--muted)]/70 focus:border-[var(--gold)] focus:outline-none"
-                    />
+                  <p className="font-sans-ui border-t border-[var(--line)] pt-3.5 text-[11px] leading-relaxed text-[var(--muted)]">
+                    Penulis (<span className="text-[var(--ink)]">{AUTHOR_EMAIL}</span>) otomatis
+                    masuk ke Panel Izin Pembaca setelah login Google.
+                  </p>
+                </div>
+              )}
+
+              {!authLoading && session && !requestLoaded && errorMessage && (
+                <div className="flex flex-wrap items-center gap-2.5">
+                  <button
+                    type="button"
+                    onClick={onRefreshStatus}
+                    className="font-sans-ui inline-flex cursor-pointer items-center gap-1.5 rounded-full bg-[#1c1747] px-4 py-2 text-xs font-medium text-[#fff3d6] transition-colors duration-200 hover:bg-[#2c2564] dark:bg-[#f6c67a] dark:text-[#1b1634]"
+                  >
+                    <RefreshCw className="h-3.5 w-3.5" aria-hidden="true" />
+                    Coba lagi
+                  </button>
+                  <button
+                    type="button"
+                    onClick={onLogout}
+                    className="font-sans-ui inline-flex cursor-pointer items-center gap-1.5 rounded-full border border-[var(--line)] px-4 py-2 text-xs font-medium text-[var(--ink)] transition-colors duration-200 hover:bg-[var(--surface)]"
+                  >
+                    <LogOut className="h-3.5 w-3.5" aria-hidden="true" />
+                    Keluar
+                  </button>
+                </div>
+              )}
+
+              {!isChecking && needsRequest && session && (
+                <form onSubmit={handleRequestSubmit} className="flex flex-col gap-4">
+                  <div>
+                    <h2 className="font-serif-editorial text-2xl font-semibold italic text-[var(--ink)]">
+                      Minta izin membaca
+                    </h2>
+                    <p className="font-sans-ui mt-1 text-xs leading-relaxed text-[var(--muted)]">
+                      Terhubung sebagai{' '}
+                      <strong className="font-medium text-[var(--ink)]">{session.name}</strong> (
+                      <span className="break-all text-[var(--ink)]">{session.email}</span>).
+                    </p>
                   </div>
 
                   <div className="flex flex-col gap-1.5">
@@ -209,48 +240,45 @@ export function AccessGate({
                     </label>
                     <textarea
                       id="gate-message"
-                      rows={2}
-                      maxLength={240}
+                      rows={3}
+                      maxLength={MAX_MESSAGE_LENGTH}
                       value={message}
                       onChange={(e) => setMessage(e.target.value)}
-                      placeholder="Tulis alasan singkat atau salam untuk penulis…"
-                      className="font-sans-ui w-full resize-none rounded-lg border border-[var(--line)] bg-[var(--bg)] px-3.5 py-2 text-sm text-[var(--ink)] placeholder:text-[var(--muted)]/70 focus:border-[var(--gold)] focus:outline-none"
+                      placeholder="Sampaikan salam atau alasan singkat mengapa Anda ingin membaca novel ini…"
+                      className="font-sans-ui w-full resize-none rounded-lg border border-[var(--line)] bg-[var(--bg)] px-3.5 py-2.5 text-sm text-[var(--ink)] placeholder:text-[var(--muted)]/70 focus:border-[var(--gold)] focus:outline-none"
                     />
+                    <span className="font-sans-ui self-end text-[11px] text-[var(--muted)] tabular-nums">
+                      {message.length}/{MAX_MESSAGE_LENGTH}
+                    </span>
                   </div>
 
-                  {error && (
-                    <p
-                      role="alert"
-                      className="font-sans-ui text-xs font-medium text-[var(--status-rejected)]"
+                  <div className="flex flex-wrap items-center gap-2.5">
+                    <button
+                      type="submit"
+                      disabled={actionLoading}
+                      className="font-sans-ui inline-flex cursor-pointer items-center gap-1.5 rounded-full bg-[#1c1747] px-5 py-2.5 text-xs font-medium text-[#fff3d6] transition-colors duration-200 hover:bg-[#2c2564] disabled:cursor-not-allowed disabled:opacity-70 dark:bg-[#f6c67a] dark:text-[#1b1634] dark:hover:bg-[#ffd58f]"
                     >
-                      {error}
-                    </p>
-                  )}
-
-                  <button
-                    type="submit"
-                    className="font-sans-ui mt-1 inline-flex w-full cursor-pointer items-center justify-center gap-2.5 rounded-full bg-[#1c1747] px-5 py-3 text-sm font-medium text-[#fff3d6] transition-colors duration-200 hover:bg-[#2c2564] dark:bg-[#f6c67a] dark:text-[#1b1634] dark:hover:bg-[#ffd58f]"
-                  >
-                    <GoogleMark />
-                    Lanjutkan dengan Google
-                  </button>
-
-                  <div className="flex flex-wrap items-center justify-between gap-2 border-t border-[var(--line)] pt-3.5">
+                      {actionLoading ? (
+                        <Loader2 className="h-3.5 w-3.5 animate-spin" aria-hidden="true" />
+                      ) : (
+                        <Send className="h-3.5 w-3.5" aria-hidden="true" />
+                      )}
+                      Kirim permohonan izin
+                    </button>
                     <button
                       type="button"
-                      onClick={handleFillAuthor}
-                      className="font-sans-ui cursor-pointer text-xs font-medium text-[var(--accent)] underline-offset-4 hover:underline"
+                      disabled={actionLoading}
+                      onClick={onLogout}
+                      className="font-sans-ui inline-flex cursor-pointer items-center gap-1.5 rounded-full border border-[var(--line)] px-4 py-2.5 text-xs font-medium text-[var(--ink)] transition-colors duration-200 hover:bg-[var(--surface)]"
                     >
-                      Masuk sebagai penulis?
+                      <LogOut className="h-3.5 w-3.5" aria-hidden="true" />
+                      Ganti akun
                     </button>
-                    <span className="font-sans-ui text-[11px] text-[var(--muted)]">
-                      Tersimpan lokal di peramban ini
-                    </span>
                   </div>
                 </form>
               )}
 
-              {isPending && currentRequest && (
+              {!isChecking && isPending && currentRequest && (
                 <div className="flex flex-col gap-5">
                   <div className="flex items-start gap-3">
                     <Clock3
@@ -269,8 +297,8 @@ export function AccessGate({
 
                   <p className="font-sans-ui text-sm leading-relaxed text-[var(--muted)]">
                     Halo <strong className="font-medium text-[var(--ink)]">{currentRequest.name}</strong>.
-                    Akunmu (<span className="text-[var(--ink)]">{currentRequest.email}</span>) sudah
-                    masuk ke daftar tunggu. Novel akan terbuka otomatis begitu{' '}
+                    Akunmu (<span className="break-all text-[var(--ink)]">{currentRequest.email}</span>)
+                    sudah masuk ke daftar tunggu. Halaman ini akan terbuka otomatis begitu{' '}
                     <span className="text-[var(--ink)]">{AUTHOR_NAME}</span> menyetujui permintaanmu.
                   </p>
 
@@ -329,6 +357,7 @@ export function AccessGate({
                       <span className="text-[var(--ink)]">Yakin membatalkan permohonan ini?</span>
                       <button
                         type="button"
+                        disabled={actionLoading}
                         onClick={() => {
                           setConfirmWithdraw(false);
                           onWithdraw(currentRequest.id);
@@ -349,7 +378,7 @@ export function AccessGate({
                 </div>
               )}
 
-              {isRejected && currentRequest && (
+              {!isChecking && isRejected && currentRequest && (
                 <div className="flex flex-col gap-5">
                   <div className="flex items-start gap-3">
                     <XCircle
@@ -369,8 +398,8 @@ export function AccessGate({
                   <p className="font-sans-ui text-sm leading-relaxed text-[var(--muted)]">
                     Maaf <strong className="font-medium text-[var(--ink)]">{currentRequest.name}</strong>,
                     saat ini akses membaca untuk{' '}
-                    <span className="text-[var(--ink)]">{currentRequest.email}</span> belum dapat
-                    diberikan oleh penulis.
+                    <span className="break-all text-[var(--ink)]">{currentRequest.email}</span> belum
+                    dapat diberikan oleh penulis.
                   </p>
 
                   {currentRequest.authorNote && (
@@ -391,7 +420,7 @@ export function AccessGate({
                     <textarea
                       id="retry-message"
                       rows={2}
-                      maxLength={240}
+                      maxLength={MAX_MESSAGE_LENGTH}
                       value={retryMessage}
                       onChange={(e) => setRetryMessage(e.target.value)}
                       placeholder="Sampaikan pesan singkat ke penulis…"
@@ -400,7 +429,8 @@ export function AccessGate({
                     <div className="flex flex-wrap items-center gap-2.5">
                       <button
                         type="submit"
-                        className="font-sans-ui inline-flex cursor-pointer items-center gap-1.5 rounded-full bg-[#1c1747] px-4 py-2 text-xs font-medium text-[#fff3d6] transition-colors duration-200 hover:bg-[#2c2564] dark:bg-[#f6c67a] dark:text-[#1b1634] dark:hover:bg-[#ffd58f]"
+                        disabled={actionLoading}
+                        className="font-sans-ui inline-flex cursor-pointer items-center gap-1.5 rounded-full bg-[#1c1747] px-4 py-2 text-xs font-medium text-[#fff3d6] transition-colors duration-200 hover:bg-[#2c2564] disabled:opacity-70 dark:bg-[#f6c67a] dark:text-[#1b1634] dark:hover:bg-[#ffd58f]"
                       >
                         <Send className="h-3.5 w-3.5" aria-hidden="true" />
                         Ajukan ulang izin
@@ -417,28 +447,7 @@ export function AccessGate({
                   </form>
                 </div>
               )}
-
-              {session && !currentRequest && (
-                <div className="flex flex-col gap-4">
-                  <div className="flex items-center gap-2 text-[var(--status-approved)]">
-                    <CheckCircle2 className="h-5 w-5" aria-hidden="true" />
-                    <span className="font-sans-ui text-sm font-medium">Menyiapkan akses…</span>
-                  </div>
-                  <button
-                    type="button"
-                    onClick={onLogout}
-                    className="font-sans-ui self-start cursor-pointer text-xs text-[var(--muted)] hover:underline"
-                  >
-                    Kembali ke halaman masuk
-                  </button>
-                </div>
-              )}
             </div>
-
-            <p className="font-sans-ui max-w-lg text-[11px] leading-relaxed text-[#fff3d6]/75">
-              Catatan: Karena penyimpanan cloud (Firebase) tidak diaktifkan, akun dan daftar izin
-              disimpan secara lokal di peramban ini dan bukan verifikasi Google OAuth lintas perangkat.
-            </p>
           </div>
 
           <div className="flex justify-center md:justify-end">

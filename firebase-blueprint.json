@@ -1,0 +1,59 @@
+{
+  "entities": {
+    "AccessRequest": {
+      "title": "AccessRequest",
+      "description": "Reader permission record keyed by normalized lowercase Google email",
+      "type": "object",
+      "properties": {
+        "email": {
+          "type": "string",
+          "maxLength": 254,
+          "description": "Normalized lowercase Google email matching document ID"
+        },
+        "uid": {
+          "type": "string",
+          "maxLength": 128,
+          "description": "Firebase Auth UID when created by a signed-in reader"
+        },
+        "name": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 100,
+          "description": "Reader display name"
+        },
+        "message": {
+          "type": "string",
+          "maxLength": 240,
+          "description": "Optional note sent by the reader to the author"
+        },
+        "status": {
+          "type": "string",
+          "enum": ["pending", "approved", "rejected"],
+          "description": "Current approval state managed by the author"
+        },
+        "authorNote": {
+          "type": "string",
+          "maxLength": 240,
+          "description": "Optional feedback note written by the author"
+        },
+        "requestedAt": {
+          "type": "string",
+          "maxLength": 40,
+          "description": "ISO timestamp when permission was requested"
+        },
+        "updatedAt": {
+          "type": "string",
+          "maxLength": 40,
+          "description": "ISO timestamp of the last status change"
+        }
+      },
+      "required": ["email", "name", "message", "status", "requestedAt", "updatedAt"]
+    }
+  },
+  "firestore": {
+    "/accessRequests/{emailId}": {
+      "schema": "AccessRequest",
+      "description": "Per-reader access request and approval document"
+    }
+  }
+}

@@ -1,0 +1,90 @@
+rules_version = '2';
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+    function isSignedIn() {
+      return request.auth != null && request.auth.token.email is string;
+    }
+
+    function userEmail() {
+      return request.auth.token.email.lower();
+    }
+
+    function isAuthor() {
+      return isSignedIn()
+        && request.auth.token.email_verified == true
+        && userEmail() == 'candra924848@gmail.com';
+    }
+
+    function isOwner(emailId) {
+      return isSignedIn() && userEmail() == emailId;
+    }
+
+    function validStatus(s) {
+      return s == 'pending' || s == 'approved' || s == 'rejected';
+    }
+
+    function validBaseFields(data, emailId) {
+      return data.keys().hasAll(['email', 'name', 'message', 'status', 'requestedAt', 'updatedAt'])
+        && data.keys().hasOnly(['email', 'uid', 'name', 'message', 'status', 'authorNote', 'requestedAt', 'updatedAt'])
+        && data.email is string
+        && data.email == emailId
+        && data.email.size() <= 254
+        && data.name is string
+        && data.name.size() >= 1
+        && data.name.size() <= 100
+        && data.message is string
+        && data.message.size() <= 240
+        && validStatus(data.status)
+        && data.requestedAt is string
+        && data.requestedAt.size() <= 40
+        && data.updatedAt is string
+        && data.updatedAt.size() <= 40
+        && (!('uid' in data) || data.uid == null || (data.uid is string && data.uid.size() <= 128))
+        && (!('authorNote' in data) || (data.authorNote is string && data.authorNote.size() <= 240));
+    }
+
+    // Startup connectivity check document
+    match /test/connection {
+      allow read: if false;
+      allow write: if false;
+    }
+
+    // Reading permission records keyed by lowercase email
+    match /accessRequests/{emailId} {
+      // Readers can only read their own record; author can read and list all
+      allow get: if isAuthor() || isOwner(emailId);
+      allow list: if isAuthor();
+
+      // Author can pre-approve any email; reader can only create their own pending request
+      allow create: if validBaseFields(request.resource.data, emailId) && (
+        isAuthor() || (
+          isOwner(emailId)
+          && request.resource.data.status == 'pending'
+          && request.resource.data.uid == request.auth.uid
+          && !('authorNote' in request.resource.data)
+        )
+      );
+
+      // Author can approve, reject, or revoke; reader can only re-request from rejected -> pending
+      allow update: if validBaseFields(request.resource.data, emailId) && (
+        isAuthor() || (
+          isOwner(emailId)
+          && resource.data.status == 'rejected'
+          && request.resource.data.status == 'pending'
+          && request.resource.data.uid == request.auth.uid
+          && !('authorNote' in request.resource.data)
+          && request.resource.data.email == resource.data.email
+        )
+      );
+
+      // Author can remove any record; reader can withdraw only their own pending request
+      allow delete: if isAuthor() || (isOwner(emailId) && resource.data.status == 'pending');
+    }
+
+    // Deny everything else by default
+    match /{document=**} {
+      allow read, write: if false;
+    }
+  }
+}

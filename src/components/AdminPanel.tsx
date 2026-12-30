@@ -1,5 +1,6 @@
 import { useMemo, useState, type FormEvent } from 'react';
 import {
+  AlertCircle,
   ArrowLeft,
   Check,
   Search,
@@ -10,12 +11,19 @@ import {
 } from 'lucide-react';
 import { AUTHOR_EMAIL, AUTHOR_NAME } from '../data/novelData';
 import type { AccessRequest, AccessStatus } from '../types';
-import { formatIndonesianDate, isValidEmail, normalizeEmail } from '../utils/accessStore';
+import {
+  formatIndonesianDate,
+  isValidEmail,
+  MAX_NAME_LENGTH,
+  MAX_NOTE_LENGTH,
+  normalizeEmail,
+} from '../utils/accessStore';
 
 type FilterTab = 'all' | AccessStatus;
 
 interface AdminPanelProps {
   requests: AccessRequest[];
+  errorMessage: string | null;
   onApprove: (id: string) => void;
   onReject: (id: string, note: string) => void;
   onRevoke: (id: string) => void;
@@ -44,6 +52,7 @@ const DOT_COLOR: Record<AccessStatus, string> = {
 
 export function AdminPanel({
   requests,
+  errorMessage,
   onApprove,
   onReject,
   onRevoke,
@@ -96,7 +105,7 @@ export function AdminPanel({
       return;
     }
     setAddError('');
-    onAddPreApproved(cleaned, newName);
+    onAddPreApproved(cleaned, newName.slice(0, MAX_NAME_LENGTH));
     setNewEmail('');
     setNewName('');
   };
@@ -157,6 +166,16 @@ export function AdminPanel({
         </dl>
       </div>
 
+      {errorMessage && (
+        <div
+          role="alert"
+          className="mb-6 flex items-start gap-2.5 rounded-xl border border-[var(--status-rejected)]/30 bg-[var(--status-rejected)]/10 p-4 font-sans-ui text-xs leading-relaxed text-[var(--status-rejected)]"
+        >
+          <AlertCircle className="mt-0.5 h-4 w-4 shrink-0" aria-hidden="true" />
+          <span>{errorMessage}</span>
+        </div>
+      )}
+
       {/* Add pre-approved email */}
       <section className="mb-10 rounded-xl border border-[var(--line)] bg-[var(--surface)] p-5 sm:p-6">
         <div className="mb-4 flex items-center gap-2">
@@ -183,6 +202,7 @@ export function AdminPanel({
           />
           <input
             type="text"
+            maxLength={MAX_NAME_LENGTH}
             value={newName}
             onChange={(e) => setNewName(e.target.value)}
             placeholder="Nama pembaca (opsional)"
@@ -254,7 +274,7 @@ export function AdminPanel({
           </p>
           <p className="font-sans-ui mt-1.5 text-xs text-[var(--muted)]">
             {requests.length === 0
-              ? 'Tambahkan email pembaca di atas atau coba keluar lalu masuk menggunakan email pembaca untuk menguji alur persetujuan.'
+              ? 'Saat pembaca masuk dengan Google dan mengajukan izin, permohonannya akan muncul secara langsung di sini.'
               : 'Ubah kata kunci pencarian atau pilih tab status lain.'}
           </p>
         </div>
@@ -359,6 +379,7 @@ export function AdminPanel({
                 <div className="flex flex-col gap-2 rounded-lg bg-[var(--surface)] p-3.5 font-sans-ui text-xs sm:flex-row sm:items-center">
                   <input
                     type="text"
+                    maxLength={MAX_NOTE_LENGTH}
                     value={rejectNote}
                     onChange={(e) => setRejectNote(e.target.value)}
                     placeholder="Alasan penolakan (opsional)…"
@@ -368,7 +389,7 @@ export function AdminPanel({
                     <button
                       type="button"
                       onClick={() => {
-                        onReject(req.id, rejectNote);
+                        onReject(req.id, rejectNote.slice(0, MAX_NOTE_LENGTH));
                         setRejectingId(null);
                         setRejectNote('');
                       }}
@@ -442,8 +463,8 @@ export function AdminPanel({
       )}
 
       <p className="font-sans-ui mt-6 text-[11px] leading-relaxed text-[var(--muted)]">
-        Data persetujuan saat ini disimpan secara lokal di peramban ini. Untuk autentikasi Google
-        OAuth dan sinkronisasi izin lintas perangkat, sambungkan ke database cloud nanti.
+        Data tersinkronisasi secara langsung dengan Cloud Firestore pada proyek Firebase{' '}
+        <span className="text-[var(--ink)]">data-pembaca-novel</span>.
       </p>
     </main>
   );

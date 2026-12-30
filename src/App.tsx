@@ -1,31 +1,76 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useState } from 'react';
+import { onAuthStateChanged, signInWithPopup, signOut } from 'firebase/auth';
+import {
+  collection,
+  deleteDoc,
+  deleteField,
+  doc,
+  getDoc,
+  limit,
+  onSnapshot,
+  orderBy,
+  query,
+  setDoc,
+  updateDoc,
+} from 'firebase/firestore';
 import { Moon, ShieldCheck, Sun } from 'lucide-react';
 import { AccessGate } from './components/AccessGate';
 import { AdminPanel } from './components/AdminPanel';
 import { NovelView } from './components/NovelView';
 import { NOVEL_SHORT_TITLE } from './data/novelData';
-import type { AccessRequest, AuthSession, ThemeMode } from './types';
 import {
-  createAccessId,
+  auth,
+  db,
+  googleProvider,
+  handleFirestoreError,
+  OperationType,
+  testFirestoreConnection,
+  translateFirebaseError,
+} from './firebase';
+import type { AccessRequest, AccessStatus, AuthSession, ThemeMode } from './types';
+import {
   deriveDisplayName,
   isAuthorEmail,
-  loadRequests,
-  loadSession,
   loadTheme,
+  MAX_MESSAGE_LENGTH,
+  MAX_NAME_LENGTH,
+  MAX_NOTE_LENGTH,
   normalizeEmail,
-  saveRequests,
-  saveSession,
   saveTheme,
-  updateRequestStatus,
 } from './utils/accessStore';
 
 type ActiveView = 'novel' | 'admin';
 
+const COLLECTION_NAME = 'accessRequests';
+
+function parseAccessRequest(id: string, data: Record<string, unknown>): AccessRequest {
+  const rawStatus = data.status;
+  const status: AccessStatus =
+    rawStatus === 'approved' || rawStatus === 'rejected' ? rawStatus : 'pending';
+  return {
+    id,
+    email: typeof data.email === 'string' ? data.email : id,
+    uid: typeof data.uid === 'string' ? data.uid : null,
+    name: typeof data.name === 'string' ? data.name : deriveDisplayName(id),
+    message: typeof data.message === 'string' ? data.message : '',
+    status,
+    authorNote: typeof data.authorNote === 'string' ? data.authorNote : undefined,
+    requestedAt:
+      typeof data.requestedAt === 'string' ? data.requestedAt : new Date().toISOString(),
+    updatedAt: typeof data.updatedAt === 'string' ? data.updatedAt : new Date().toISOString(),
+  };
+}
+
 export default function App() {
   const [theme, setTheme] = useState<ThemeMode>(() => loadTheme());
-  const [requests, setRequests] = useState<AccessRequest[]>(() => loadRequests());
-  const [session, setSession] = useState<AuthSession | null>(() => loadSession());
+  const [authReady, setAuthReady] = useState(false);
+  const [session, setSession] = useState<AuthSession | null>(null);
+  const [requests, setRequests] = useState<AccessRequest[]>([]);
+  const [currentRequest, setCurrentRequest] = useState<AccessRequest | null>(null);
+  const [requestLoaded, setRequestLoaded] = useState(false);
   const [activeView, setActiveView] = useState<ActiveView>('novel');
+  const [actionLoading, setActionLoading] = useState(false);
+  const [errorMessage, setErrorMessage] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
 
   useEffect(() => {
@@ -35,23 +80,98 @@ export default function App() {
   }, [theme]);
 
   useEffect(() => {
-    saveRequests(requests);
-  }, [requests]);
-
-  useEffect(() => {
-    saveSession(session);
-  }, [session]);
-
-  useEffect(() => {
     if (!notice) return;
     const timer = window.setTimeout(() => setNotice(null), 4000);
     return () => window.clearTimeout(timer);
   }, [notice]);
 
-  const currentRequest = useMemo(() => {
-    if (!session || session.role === 'author') return null;
-    return requests.find((req) => req.email === session.email) ?? null;
-  }, [requests, session]);
+  useEffect(() => {
+    void testFirestoreConnection();
+  }, []);
+
+  useEffect(() => {
+    const unsubscribe = onAuthStateChanged(auth, (user) => {
+      if (user && user.email) {
+        const email = normalizeEmail(user.email);
+        const role: 'author' | 'reader' =
+          isAuthorEmail(email) && user.emailVerified ? 'author' : 'reader';
+        setSession({
+          uid: user.uid,
+          email,
+          name: deriveDisplayName(email, user.displayName),
+          photoURL: user.photoURL ?? undefined,
+          role,
+          loggedInAt: new Date().toISOString(),
+        });
+        setActiveView(role === 'author' ? 'admin' : 'novel');
+        setErrorMessage(null);
+        setRequestLoaded(false);
+      } else {
+        setSession(null);
+        setRequests([]);
+        setCurrentRequest(null);
+        setRequestLoaded(false);
+        setActiveView('novel');
+      }
+      setAuthReady(true);
+    });
+    return unsubscribe;
+  }, []);
+
+  const sessionEmail = session?.email ?? '';
+  const sessionRole = session?.role ?? null;
+
+  useEffect(() => {
+    if (!authReady || !sessionEmail || !sessionRole) return;
+
+    if (sessionRole === 'author') {
+      const q = query(
+        collection(db, COLLECTION_NAME),
+        orderBy('updatedAt', 'desc'),
+        limit(200)
+      );
+      const unsubscribe = onSnapshot(
+        q,
+        (snapshot) => {
+          const items = snapshot.docs.map((d) =>
+            parseAccessRequest(d.id, d.data() as Record<string, unknown>)
+          );
+          setRequests(items);
+          setRequestLoaded(true);
+          setErrorMessage(null);
+        },
+        (error) => {
+          handleFirestoreError(error, OperationType.LIST, COLLECTION_NAME);
+          setErrorMessage(translateFirebaseError(error));
+          setRequestLoaded(true);
+        }
+      );
+      return unsubscribe;
+    }
+
+    const docPath = `${COLLECTION_NAME}/${sessionEmail}`;
+    const docRef = doc(db, COLLECTION_NAME, sessionEmail);
+    const unsubscribe = onSnapshot(
+      docRef,
+      (snapshot) => {
+        if (snapshot.exists()) {
+          setCurrentRequest(
+            parseAccessRequest(snapshot.id, snapshot.data() as Record<string, unknown>)
+          );
+        } else {
+          setCurrentRequest(null);
+        }
+        setRequestLoaded(true);
+        setErrorMessage(null);
+      },
+      (error) => {
+        handleFirestoreError(error, OperationType.GET, docPath);
+        setErrorMessage(translateFirebaseError(error));
+        setRequestLoaded(true);
+      }
+    );
+    return unsubscribe;
+  }, [authReady, sessionEmail, sessionRole]);
 
   const pendingCount = useMemo(
     () => requests.filter((req) => req.status === 'pending').length,
@@ -62,154 +182,216 @@ export default function App() {
     setTheme((prev) => (prev === 'dark' ? 'light' : 'dark'));
   };
 
-  const handleSubmitLogin = (rawEmail: string, rawName: string, rawMessage: string) => {
-    const email = normalizeEmail(rawEmail);
-    const displayName = deriveDisplayName(email, rawName);
-    const now = new Date().toISOString();
-
-    if (isAuthorEmail(email)) {
-      const nextSession: AuthSession = {
-        email,
-        name: displayName,
-        role: 'author',
-        loggedInAt: now,
-      };
-      setSession(nextSession);
-      setActiveView('admin');
-      setNotice('Selamat datang kembali di panel penulis.');
-      return;
+  const handleGoogleLogin = async () => {
+    setActionLoading(true);
+    setErrorMessage(null);
+    try {
+      await signInWithPopup(auth, googleProvider);
+    } catch (error) {
+      setErrorMessage(translateFirebaseError(error));
+    } finally {
+      setActionLoading(false);
     }
+  };
 
-    const existing = requests.find((req) => req.email === email);
-    if (!existing) {
-      const newRequest: AccessRequest = {
-        id: createAccessId(),
-        email,
-        name: displayName,
-        message: rawMessage.trim(),
+  const handleSubmitRequest = async (rawMessage: string) => {
+    if (!session || session.role !== 'reader') return;
+    setActionLoading(true);
+    setErrorMessage(null);
+    const docPath = `${COLLECTION_NAME}/${session.email}`;
+    const now = new Date().toISOString();
+    try {
+      await setDoc(doc(db, COLLECTION_NAME, session.email), {
+        email: session.email,
+        uid: session.uid,
+        name: session.name.slice(0, MAX_NAME_LENGTH),
+        message: rawMessage.trim().slice(0, MAX_MESSAGE_LENGTH),
         status: 'pending',
         requestedAt: now,
         updatedAt: now,
-      };
-      setRequests((prev) => [newRequest, ...prev]);
+      });
       setNotice('Permohonan izin membaca telah dikirim ke penulis.');
-    } else if (existing.status === 'approved') {
-      setNotice('Aksesmu sudah disetujui. Selamat membaca.');
-    } else if (existing.status === 'pending') {
-      setNotice('Permohonanmu masih menunggu persetujuan penulis.');
-    } else {
-      setNotice('Permohonan sebelumnya belum disetujui.');
+    } catch (error) {
+      handleFirestoreError(error, OperationType.CREATE, docPath);
+      setErrorMessage(translateFirebaseError(error));
+    } finally {
+      setActionLoading(false);
     }
-
-    setSession({
-      email,
-      name: existing?.name || displayName,
-      role: 'reader',
-      loggedInAt: now,
-    });
-    setActiveView('novel');
   };
 
-  const handleReRequest = (requestId: string, message: string) => {
+  const handleReRequest = async (requestId: string, rawMessage: string) => {
+    if (!session || session.role !== 'reader') return;
+    setActionLoading(true);
+    setErrorMessage(null);
+    const docPath = `${COLLECTION_NAME}/${requestId}`;
     const now = new Date().toISOString();
-    setRequests((prev) =>
-      prev.map((req) =>
-        req.id === requestId
-          ? {
-              ...req,
-              status: 'pending',
-              message: message.trim() || req.message,
-              authorNote: undefined,
-              requestedAt: now,
-              updatedAt: now,
-            }
-          : req
-      )
-    );
-    setNotice('Pengajuan ulang izin telah dikirim.');
-  };
-
-  const handleWithdraw = (requestId: string) => {
-    setRequests((prev) => prev.filter((req) => req.id !== requestId));
-    setSession(null);
-    setActiveView('novel');
-    setNotice('Permohonan akses telah dibatalkan.');
-  };
-
-  const handleRefreshStatus = () => {
-    const latest = loadRequests();
-    setRequests(latest);
-    if (!session) return;
-    const found = latest.find((req) => req.email === session.email);
-    if (found?.status === 'approved') {
-      setNotice('Izin telah disetujui. Novel terbuka.');
-    } else if (found?.status === 'rejected') {
-      setNotice('Status diperbarui: permohonan belum disetujui.');
-    } else {
-      setNotice('Masih menunggu persetujuan dari penulis.');
+    try {
+      await updateDoc(doc(db, COLLECTION_NAME, requestId), {
+        email: session.email,
+        uid: session.uid,
+        name: session.name.slice(0, MAX_NAME_LENGTH),
+        message: (rawMessage.trim() || currentRequest?.message || '').slice(0, MAX_MESSAGE_LENGTH),
+        status: 'pending',
+        authorNote: deleteField(),
+        requestedAt: now,
+        updatedAt: now,
+      });
+      setNotice('Pengajuan ulang izin telah dikirim.');
+    } catch (error) {
+      handleFirestoreError(error, OperationType.UPDATE, docPath);
+      setErrorMessage(translateFirebaseError(error));
+    } finally {
+      setActionLoading(false);
     }
   };
 
-  const handleLogout = () => {
-    setSession(null);
-    setActiveView('novel');
+  const handleWithdraw = async (requestId: string) => {
+    setActionLoading(true);
+    setErrorMessage(null);
+    const docPath = `${COLLECTION_NAME}/${requestId}`;
+    try {
+      await deleteDoc(doc(db, COLLECTION_NAME, requestId));
+      setNotice('Permohonan akses telah dibatalkan.');
+    } catch (error) {
+      handleFirestoreError(error, OperationType.DELETE, docPath);
+      setErrorMessage(translateFirebaseError(error));
+    } finally {
+      setActionLoading(false);
+    }
   };
 
-  const handleApprove = (id: string) => {
-    setRequests((prev) => updateRequestStatus(prev, id, 'approved'));
-    setNotice('Izin membaca telah diberikan.');
+  const handleRefreshStatus = useCallback(async () => {
+    if (!session || session.role !== 'reader') return;
+    const docPath = `${COLLECTION_NAME}/${session.email}`;
+    setErrorMessage(null);
+    try {
+      const snap = await getDoc(doc(db, COLLECTION_NAME, session.email));
+      if (!snap.exists()) {
+        setCurrentRequest(null);
+        setRequestLoaded(true);
+        setNotice('Belum ada permohonan yang tercatat untuk akun ini.');
+        return;
+      }
+      const parsed = parseAccessRequest(snap.id, snap.data() as Record<string, unknown>);
+      setCurrentRequest(parsed);
+      setRequestLoaded(true);
+      if (parsed.status === 'approved') {
+        setNotice('Izin telah disetujui. Selamat membaca.');
+      } else if (parsed.status === 'rejected') {
+        setNotice('Status diperbarui: permohonan belum disetujui.');
+      } else {
+        setNotice('Masih menunggu persetujuan dari penulis.');
+      }
+    } catch (error) {
+      handleFirestoreError(error, OperationType.GET, docPath);
+      setErrorMessage(translateFirebaseError(error));
+      setRequestLoaded(true);
+    }
+  }, [session]);
+
+  const handleLogout = async () => {
+    setErrorMessage(null);
+    try {
+      await signOut(auth);
+      setActiveView('novel');
+    } catch (error) {
+      setErrorMessage(translateFirebaseError(error));
+    }
   };
 
-  const handleReject = (id: string, note: string) => {
-    setRequests((prev) => updateRequestStatus(prev, id, 'rejected', note));
-    setNotice('Permohonan telah ditolak.');
+  const handleApprove = async (id: string) => {
+    const docPath = `${COLLECTION_NAME}/${id}`;
+    setErrorMessage(null);
+    try {
+      await updateDoc(doc(db, COLLECTION_NAME, id), {
+        status: 'approved',
+        authorNote: deleteField(),
+        updatedAt: new Date().toISOString(),
+      });
+      setNotice('Izin membaca telah diberikan.');
+    } catch (error) {
+      handleFirestoreError(error, OperationType.UPDATE, docPath);
+      setErrorMessage(translateFirebaseError(error));
+    }
   };
 
-  const handleRevoke = (id: string) => {
-    setRequests((prev) => updateRequestStatus(prev, id, 'rejected', 'Izin membaca dicabut penulis.'));
-    setNotice('Izin membaca berhasil dicabut.');
+  const handleReject = async (id: string, note: string) => {
+    const docPath = `${COLLECTION_NAME}/${id}`;
+    const trimmed = note.trim().slice(0, MAX_NOTE_LENGTH);
+    setErrorMessage(null);
+    try {
+      await updateDoc(doc(db, COLLECTION_NAME, id), {
+        status: 'rejected',
+        authorNote: trimmed ? trimmed : deleteField(),
+        updatedAt: new Date().toISOString(),
+      });
+      setNotice('Permohonan telah ditolak.');
+    } catch (error) {
+      handleFirestoreError(error, OperationType.UPDATE, docPath);
+      setErrorMessage(translateFirebaseError(error));
+    }
   };
 
-  const handleDelete = (id: string) => {
-    setRequests((prev) => prev.filter((req) => req.id !== id));
-    setNotice('Catatan permohonan dihapus.');
+  const handleRevoke = async (id: string) => {
+    const docPath = `${COLLECTION_NAME}/${id}`;
+    setErrorMessage(null);
+    try {
+      await updateDoc(doc(db, COLLECTION_NAME, id), {
+        status: 'rejected',
+        authorNote: 'Izin membaca dicabut penulis.',
+        updatedAt: new Date().toISOString(),
+      });
+      setNotice('Izin membaca berhasil dicabut.');
+    } catch (error) {
+      handleFirestoreError(error, OperationType.UPDATE, docPath);
+      setErrorMessage(translateFirebaseError(error));
+    }
   };
 
-  const handleAddPreApproved = (rawEmail: string, rawName: string) => {
+  const handleDelete = async (id: string) => {
+    const docPath = `${COLLECTION_NAME}/${id}`;
+    setErrorMessage(null);
+    try {
+      await deleteDoc(doc(db, COLLECTION_NAME, id));
+      setNotice('Catatan permohonan dihapus.');
+    } catch (error) {
+      handleFirestoreError(error, OperationType.DELETE, docPath);
+      setErrorMessage(translateFirebaseError(error));
+    }
+  };
+
+  const handleAddPreApproved = async (rawEmail: string, rawName: string) => {
     const email = normalizeEmail(rawEmail);
     const displayName = deriveDisplayName(email, rawName);
+    const docPath = `${COLLECTION_NAME}/${email}`;
     const now = new Date().toISOString();
     const existing = requests.find((req) => req.email === email);
-
-    if (existing) {
-      setRequests((prev) =>
-        prev.map((req) =>
-          req.id === existing.id
-            ? {
-                ...req,
-                name: rawName.trim() || req.name,
-                status: 'approved',
-                authorNote: undefined,
-                updatedAt: now,
-              }
-            : req
-        )
-      );
-      setNotice(`Izin untuk ${email} langsung disetujui.`);
-      return;
+    setErrorMessage(null);
+    try {
+      if (existing) {
+        await updateDoc(doc(db, COLLECTION_NAME, email), {
+          name: (rawName.trim() || existing.name).slice(0, MAX_NAME_LENGTH),
+          status: 'approved',
+          authorNote: deleteField(),
+          updatedAt: now,
+        });
+        setNotice(`Izin untuk ${email} langsung disetujui.`);
+      } else {
+        await setDoc(doc(db, COLLECTION_NAME, email), {
+          email,
+          uid: null,
+          name: displayName,
+          message: 'Diizinkan langsung oleh penulis',
+          status: 'approved',
+          requestedAt: now,
+          updatedAt: now,
+        });
+        setNotice(`${displayName} ditambahkan ke daftar pembaca diizinkan.`);
+      }
+    } catch (error) {
+      handleFirestoreError(error, OperationType.WRITE, docPath);
+      setErrorMessage(translateFirebaseError(error));
     }
-
-    const approvedItem: AccessRequest = {
-      id: createAccessId(),
-      email,
-      name: displayName,
-      message: 'Diizinkan langsung oleh penulis',
-      status: 'approved',
-      requestedAt: now,
-      updatedAt: now,
-    };
-    setRequests((prev) => [approvedItem, ...prev]);
-    setNotice(`${displayName} ditambahkan ke daftar pembaca diizinkan.`);
   };
 
   const hasNovelAccess =
@@ -221,13 +403,18 @@ export default function App() {
         <AccessGate
           session={session}
           currentRequest={currentRequest}
+          requestLoaded={requestLoaded}
+          authLoading={!authReady}
+          actionLoading={actionLoading}
+          errorMessage={errorMessage}
           theme={theme}
           onToggleTheme={toggleTheme}
-          onSubmitLogin={handleSubmitLogin}
-          onReRequest={handleReRequest}
-          onWithdraw={handleWithdraw}
-          onRefreshStatus={handleRefreshStatus}
-          onLogout={handleLogout}
+          onGoogleLogin={() => void handleGoogleLogin()}
+          onSubmitRequest={(msg) => void handleSubmitRequest(msg)}
+          onReRequest={(id, msg) => void handleReRequest(id, msg)}
+          onWithdraw={(id) => void handleWithdraw(id)}
+          onRefreshStatus={() => void handleRefreshStatus()}
+          onLogout={() => void handleLogout()}
         />
       ) : session.role === 'author' && activeView === 'admin' ? (
         <div className="min-h-screen bg-[var(--bg)] text-[var(--ink)] flex flex-col">
@@ -268,7 +455,7 @@ export default function App() {
                 </button>
                 <button
                   type="button"
-                  onClick={handleLogout}
+                  onClick={() => void handleLogout()}
                   className="cursor-pointer text-xs text-[#fff3d6]/85 underline-offset-4 hover:text-white hover:underline"
                 >
                   Keluar
@@ -280,11 +467,12 @@ export default function App() {
           <div className="flex-1">
             <AdminPanel
               requests={requests}
-              onApprove={handleApprove}
-              onReject={handleReject}
-              onRevoke={handleRevoke}
-              onDelete={handleDelete}
-              onAddPreApproved={handleAddPreApproved}
+              errorMessage={errorMessage}
+              onApprove={(id) => void handleApprove(id)}
+              onReject={(id, note) => void handleReject(id, note)}
+              onRevoke={(id) => void handleRevoke(id)}
+              onDelete={(id) => void handleDelete(id)}
+              onAddPreApproved={(email, name) => void handleAddPreApproved(email, name)}
               onBackToNovel={() => setActiveView('novel')}
             />
           </div>
@@ -296,7 +484,7 @@ export default function App() {
           pendingCount={pendingCount}
           onToggleTheme={toggleTheme}
           onOpenAdmin={() => setActiveView('admin')}
-          onLogout={handleLogout}
+          onLogout={() => void handleLogout()}
         />
       )}
 

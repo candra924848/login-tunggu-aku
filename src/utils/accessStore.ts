@@ -1,11 +1,12 @@
 import { AUTHOR_EMAIL, AUTHOR_NAME } from '../data/novelData';
-import type { AccessRequest, AccessStatus, AuthSession, ThemeMode } from '../types';
+import type { ThemeMode } from '../types';
 
-const REQUESTS_KEY = 'tadps_access_requests_v1';
-const SESSION_KEY = 'tadps_auth_session_v1';
 const THEME_KEY = 'tadps_theme_mode_v1';
-
 const EMAIL_PATTERN = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
+
+export const MAX_NAME_LENGTH = 100;
+export const MAX_MESSAGE_LENGTH = 240;
+export const MAX_NOTE_LENGTH = 240;
 
 function getStorage(): Storage | null {
   try {
@@ -23,78 +24,9 @@ export function isValidEmail(raw: string): boolean {
   return EMAIL_PATTERN.test(normalizeEmail(raw));
 }
 
-export function isAuthorEmail(raw: string): boolean {
+export function isAuthorEmail(raw: string | null | undefined): boolean {
+  if (!raw) return false;
   return normalizeEmail(raw) === AUTHOR_EMAIL;
-}
-
-export function loadRequests(): AccessRequest[] {
-  const storage = getStorage();
-  if (!storage) return [];
-  try {
-    const raw = storage.getItem(REQUESTS_KEY);
-    if (!raw) return [];
-    const parsed: unknown = JSON.parse(raw);
-    if (!Array.isArray(parsed)) return [];
-    return parsed.filter(
-      (item): item is AccessRequest =>
-        typeof item === 'object' &&
-        item !== null &&
-        typeof (item as AccessRequest).id === 'string' &&
-        typeof (item as AccessRequest).email === 'string' &&
-        typeof (item as AccessRequest).status === 'string'
-    );
-  } catch {
-    return [];
-  }
-}
-
-export function saveRequests(requests: AccessRequest[]): void {
-  const storage = getStorage();
-  if (!storage) return;
-  try {
-    storage.setItem(REQUESTS_KEY, JSON.stringify(requests));
-  } catch {
-    // Ignore storage quota errors
-  }
-}
-
-export function loadSession(): AuthSession | null {
-  const storage = getStorage();
-  if (!storage) return null;
-  try {
-    const raw = storage.getItem(SESSION_KEY);
-    if (!raw) return null;
-    const parsed = JSON.parse(raw) as Partial<AuthSession>;
-    if (
-      typeof parsed.email !== 'string' ||
-      typeof parsed.name !== 'string' ||
-      (parsed.role !== 'author' && parsed.role !== 'reader')
-    ) {
-      return null;
-    }
-    return {
-      email: normalizeEmail(parsed.email),
-      name: parsed.name,
-      role: isAuthorEmail(parsed.email) ? 'author' : 'reader',
-      loggedInAt: typeof parsed.loggedInAt === 'string' ? parsed.loggedInAt : new Date().toISOString(),
-    };
-  } catch {
-    return null;
-  }
-}
-
-export function saveSession(session: AuthSession | null): void {
-  const storage = getStorage();
-  if (!storage) return;
-  try {
-    if (session) {
-      storage.setItem(SESSION_KEY, JSON.stringify(session));
-    } else {
-      storage.removeItem(SESSION_KEY);
-    }
-  } catch {
-    // Ignore storage errors
-  }
 }
 
 export function loadTheme(): ThemeMode {
@@ -119,13 +51,6 @@ export function saveTheme(theme: ThemeMode): void {
   }
 }
 
-export function createAccessId(): string {
-  if (typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function') {
-    return crypto.randomUUID();
-  }
-  return `req_${Date.now()}_${Math.random().toString(36).slice(2, 9)}`;
-}
-
 export function formatIndonesianDate(iso: string): string {
   try {
     const d = new Date(iso);
@@ -142,31 +67,13 @@ export function formatIndonesianDate(iso: string): string {
   }
 }
 
-export function deriveDisplayName(email: string, providedName: string): string {
-  const trimmed = providedName.trim();
-  if (trimmed) return trimmed;
+export function deriveDisplayName(email: string, providedName?: string | null): string {
+  const trimmed = (providedName ?? '').trim();
+  if (trimmed) return trimmed.slice(0, MAX_NAME_LENGTH);
   if (isAuthorEmail(email)) return AUTHOR_NAME;
   const local = normalizeEmail(email).split('@')[0] ?? 'Pembaca';
   return local
     .replace(/[._-]+/g, ' ')
-    .replace(/\b\w/g, (ch) => ch.toUpperCase());
-}
-
-export function updateRequestStatus(
-  list: AccessRequest[],
-  id: string,
-  status: AccessStatus,
-  authorNote?: string
-): AccessRequest[] {
-  const now = new Date().toISOString();
-  return list.map((req) =>
-    req.id === id
-      ? {
-          ...req,
-          status,
-          authorNote: authorNote !== undefined ? authorNote.trim() || undefined : req.authorNote,
-          updatedAt: now,
-        }
-      : req
-  );
+    .replace(/\b\w/g, (ch) => ch.toUpperCase())
+    .slice(0, MAX_NAME_LENGTH);
 }
