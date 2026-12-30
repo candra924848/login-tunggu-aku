@@ -2,13 +2,23 @@
   "entities": {
     "AccessRequest": {
       "title": "AccessRequest",
-      "description": "Reader permission record keyed by normalized lowercase Google email",
+      "description": "Reader permission record keyed by normalized lowercase email or E.164 phone number",
       "type": "object",
       "properties": {
         "email": {
           "type": "string",
           "maxLength": 254,
-          "description": "Normalized lowercase Google email matching document ID"
+          "description": "Normalized lowercase email matching document ID for email logins, or empty string for phone-only logins"
+        },
+        "phoneNumber": {
+          "type": "string",
+          "maxLength": 20,
+          "description": "E.164 phone number matching document ID for phone logins (e.g. +6281234567890)"
+        },
+        "provider": {
+          "type": "string",
+          "enum": ["google", "apple", "phone"],
+          "description": "Authentication provider used by the reader"
         },
         "uid": {
           "type": "string",
@@ -51,9 +61,9 @@
     }
   },
   "firestore": {
-    "/accessRequests/{emailId}": {
+    "/accessRequests/{accessKey}": {
       "schema": "AccessRequest",
-      "description": "Per-reader access request and approval document"
+      "description": "Per-reader access request and approval document keyed by email or E.164 phone number"
     }
   }
 }

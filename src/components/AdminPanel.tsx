@@ -3,6 +3,9 @@ import {
   AlertCircle,
   ArrowLeft,
   Check,
+  CheckCheck,
+  Copy,
+  RefreshCw,
   Search,
   ShieldCheck,
   Trash2,
@@ -13,10 +16,13 @@ import { AUTHOR_EMAIL, AUTHOR_NAME } from '../data/novelData';
 import type { AccessRequest, AccessStatus } from '../types';
 import {
   formatIndonesianDate,
+  getProviderLabel,
   isValidEmail,
+  isValidPhoneNumber,
   MAX_NAME_LENGTH,
   MAX_NOTE_LENGTH,
   normalizeEmail,
+  normalizePhoneNumber,
 } from '../utils/accessStore';
 
 type FilterTab = 'all' | AccessStatus;
@@ -28,8 +34,118 @@ interface AdminPanelProps {
   onReject: (id: string, note: string) => void;
   onRevoke: (id: string) => void;
   onDelete: (id: string) => void;
-  onAddPreApproved: (email: string, name: string) => void;
+  onAddPreApproved: (identifier: string, name: string) => void;
+  onRetry: () => void;
   onBackToNovel: () => void;
+}
+
+function buildFirestoreRules(): string {
+  return `rules_version = '2';
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+    function isSignedIn() {
+      return request.auth != null && (
+        request.auth.token.email is string ||
+        request.auth.token.phone_number is string
+      );
+    }
+
+    function hasEmail() {
+      return request.auth != null && request.auth.token.email is string;
+    }
+
+    function hasPhone() {
+      return request.auth != null && request.auth.token.phone_number is string;
+    }
+
+    function userEmail() {
+      return request.auth.token.email.lower();
+    }
+
+    function isAuthor() {
+      return hasEmail()
+        && request.auth.token.email_verified == true
+        && userEmail() == '${AUTHOR_EMAIL}';
+    }
+
+    function isOwner(accessKey) {
+      return isSignedIn() && (
+        (hasEmail() && userEmail() == accessKey) ||
+        (hasPhone() && request.auth.token.phone_number == accessKey)
+      );
+    }
+
+    function validStatus(s) {
+      return s == 'pending' || s == 'approved' || s == 'rejected';
+    }
+
+    function validProvider(p) {
+      return p == 'google' || p == 'apple' || p == 'phone';
+    }
+
+    function validBaseFields(data, accessKey) {
+      return data.keys().hasAll(['email', 'name', 'message', 'status', 'requestedAt', 'updatedAt'])
+        && data.keys().hasOnly(['email', 'phoneNumber', 'provider', 'uid', 'name', 'message', 'status', 'authorNote', 'requestedAt', 'updatedAt'])
+        && data.email is string
+        && data.email.size() <= 254
+        && (
+          (data.email == accessKey && data.email.size() > 0) ||
+          (data.email == '' && 'phoneNumber' in data && data.phoneNumber == accessKey)
+        )
+        && (!('phoneNumber' in data) || (data.phoneNumber is string && data.phoneNumber.size() <= 20))
+        && (!('provider' in data) || validProvider(data.provider))
+        && data.name is string
+        && data.name.size() >= 1
+        && data.name.size() <= 100
+        && data.message is string
+        && data.message.size() <= 240
+        && validStatus(data.status)
+        && data.requestedAt is string
+        && data.requestedAt.size() <= 40
+        && data.updatedAt is string
+        && data.updatedAt.size() <= 40
+        && (!('uid' in data) || data.uid == null || (data.uid is string && data.uid.size() <= 128))
+        && (!('authorNote' in data) || (data.authorNote is string && data.authorNote.size() <= 240));
+    }
+
+    match /test/connection {
+      allow read: if false;
+      allow write: if false;
+    }
+
+    match /accessRequests/{accessKey} {
+      allow get: if isAuthor() || isOwner(accessKey);
+      allow list: if isAuthor();
+
+      allow create: if validBaseFields(request.resource.data, accessKey) && (
+        isAuthor() || (
+          isOwner(accessKey)
+          && request.resource.data.status == 'pending'
+          && request.resource.data.uid == request.auth.uid
+          && !('authorNote' in request.resource.data)
+        )
+      );
+
+      allow update: if validBaseFields(request.resource.data, accessKey) && (
+        isAuthor() || (
+          isOwner(accessKey)
+          && resource.data.status == 'rejected'
+          && request.resource.data.status == 'pending'
+          && request.resource.data.uid == request.auth.uid
+          && !('authorNote' in request.resource.data)
+          && request.resource.data.email == resource.data.email
+        )
+      );
+
+      allow delete: if isAuthor() || (isOwner(accessKey) && resource.data.status == 'pending');
+    }
+
+    match /{document=**} {
+      allow read, write: if false;
+    }
+  }
+}`;
 }
 
 const STATUS_LABEL: Record<AccessStatus, string> = {
@@ -58,11 +174,12 @@ export function AdminPanel({
   onRevoke,
   onDelete,
   onAddPreApproved,
+  onRetry,
   onBackToNovel,
 }: AdminPanelProps) {
   const [filter, setFilter] = useState<FilterTab>('all');
   const [query, setQuery] = useState('');
-  const [newEmail, setNewEmail] = useState('');
+  const [newIdentifier, setNewIdentifier] = useState('');
   const [newName, setNewName] = useState('');
   const [addError, setAddError] = useState('');
 
@@ -70,6 +187,19 @@ export function AdminPanel({
   const [rejectNote, setRejectNote] = useState('');
   const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
   const [confirmRevokeId, setConfirmRevokeId] = useState<string | null>(null);
+  const [copiedRules, setCopiedRules] = useState(false);
+
+  const isPermissionError = Boolean(errorMessage && errorMessage.includes('Akses Firestore ditolak'));
+
+  const handleCopyRules = async () => {
+    try {
+      await navigator.clipboard.writeText(buildFirestoreRules());
+      setCopiedRules(true);
+      window.setTimeout(() => setCopiedRules(false), 3000);
+    } catch {
+      setCopiedRules(false);
+    }
+  };
 
   const counts = useMemo(() => {
     const pending = requests.filter((r) => r.status === 'pending').length;
@@ -87,6 +217,7 @@ export function AdminPanel({
         if (!q) return true;
         return (
           r.email.toLowerCase().includes(q) ||
+          (r.phoneNumber ?? '').toLowerCase().includes(q) ||
           r.name.toLowerCase().includes(q) ||
           r.message.toLowerCase().includes(q)
         );
@@ -95,18 +226,37 @@ export function AdminPanel({
 
   const handleAddSubmit = (e: FormEvent) => {
     e.preventDefault();
-    const cleaned = normalizeEmail(newEmail);
-    if (!cleaned || !isValidEmail(cleaned)) {
-      setAddError('Masukkan alamat email Google yang valid.');
+    const raw = newIdentifier.trim();
+    if (!raw) {
+      setAddError('Masukkan email atau nomor telepon pembaca.');
       return;
     }
-    if (cleaned === AUTHOR_EMAIL) {
-      setAddError('Akun penulis sudah memiliki akses penuh.');
+
+    if (raw.includes('@')) {
+      const cleaned = normalizeEmail(raw);
+      if (!isValidEmail(cleaned)) {
+        setAddError('Format email tidak valid.');
+        return;
+      }
+      if (cleaned === AUTHOR_EMAIL) {
+        setAddError('Akun penulis sudah memiliki akses penuh.');
+        return;
+      }
+      setAddError('');
+      onAddPreApproved(cleaned, newName.slice(0, MAX_NAME_LENGTH));
+      setNewIdentifier('');
+      setNewName('');
+      return;
+    }
+
+    const normalizedPhone = normalizePhoneNumber(raw);
+    if (!isValidPhoneNumber(normalizedPhone)) {
+      setAddError('Masukkan email yang valid atau nomor telepon seperti 081234567890.');
       return;
     }
     setAddError('');
-    onAddPreApproved(cleaned, newName.slice(0, MAX_NAME_LENGTH));
-    setNewEmail('');
+    onAddPreApproved(normalizedPhone, newName.slice(0, MAX_NAME_LENGTH));
+    setNewIdentifier('');
     setNewName('');
   };
 
@@ -169,14 +319,54 @@ export function AdminPanel({
       {errorMessage && (
         <div
           role="alert"
-          className="mb-6 flex items-start gap-2.5 rounded-xl border border-[var(--status-rejected)]/30 bg-[var(--status-rejected)]/10 p-4 font-sans-ui text-xs leading-relaxed text-[var(--status-rejected)]"
+          className="mb-6 flex flex-col gap-3 rounded-xl border border-[var(--status-rejected)]/30 bg-[var(--status-rejected)]/10 p-4 font-sans-ui text-xs leading-relaxed text-[var(--status-rejected)]"
         >
-          <AlertCircle className="mt-0.5 h-4 w-4 shrink-0" aria-hidden="true" />
-          <span>{errorMessage}</span>
+          <div className="flex items-start gap-2.5">
+            <AlertCircle className="mt-0.5 h-4 w-4 shrink-0" aria-hidden="true" />
+            <div className="flex flex-col gap-1">
+              <span>{errorMessage}</span>
+              {isPermissionError && (
+                <span className="text-[var(--ink)]">
+                  Buka Firebase Console → proyek <strong>pembaca</strong> →{' '}
+                  <strong>Firestore Database → Rules</strong>, ganti isinya dengan aturan aplikasi,
+                  lalu klik <strong>Publish</strong>.
+                </span>
+              )}
+            </div>
+          </div>
+          {isPermissionError && (
+            <div className="flex flex-wrap items-center gap-2 pl-6">
+              <button
+                type="button"
+                onClick={() => void handleCopyRules()}
+                className="inline-flex cursor-pointer items-center gap-1.5 rounded-full bg-[#1c1747] px-3.5 py-1.5 text-xs font-medium text-[#fff3d6] transition-colors duration-200 hover:bg-[#2c2564] dark:bg-[#f6c67a] dark:text-[#1b1634]"
+              >
+                {copiedRules ? (
+                  <>
+                    <CheckCheck className="h-3.5 w-3.5" aria-hidden="true" />
+                    Aturan tersalin
+                  </>
+                ) : (
+                  <>
+                    <Copy className="h-3.5 w-3.5" aria-hidden="true" />
+                    Salin aturan Firestore
+                  </>
+                )}
+              </button>
+              <button
+                type="button"
+                onClick={onRetry}
+                className="inline-flex cursor-pointer items-center gap-1.5 rounded-full border border-[var(--line)] bg-[var(--surface-elevated)] px-3.5 py-1.5 text-xs font-medium text-[var(--ink)] transition-colors duration-200 hover:bg-[var(--surface)]"
+              >
+                <RefreshCw className="h-3.5 w-3.5" aria-hidden="true" />
+                Muat ulang
+              </button>
+            </div>
+          )}
         </div>
       )}
 
-      {/* Add pre-approved email */}
+      {/* Add pre-approved email or phone number */}
       <section className="mb-10 rounded-xl border border-[var(--line)] bg-[var(--surface)] p-5 sm:p-6">
         <div className="mb-4 flex items-center gap-2">
           <UserPlus className="h-4 w-4 text-[var(--accent)]" aria-hidden="true" />
@@ -190,14 +380,14 @@ export function AdminPanel({
           className="grid grid-cols-1 gap-3 sm:grid-cols-[1.3fr_1fr_auto]"
         >
           <input
-            type="email"
-            value={newEmail}
+            type="text"
+            value={newIdentifier}
             onChange={(e) => {
-              setNewEmail(e.target.value);
+              setNewIdentifier(e.target.value);
               if (addError) setAddError('');
             }}
-            placeholder="Email Google pembaca (contoh: teman@gmail.com)"
-            aria-label="Email Google pembaca"
+            placeholder="Email Google/Apple atau nomor telepon (0812…)"
+            aria-label="Email atau nomor telepon pembaca"
             className="font-sans-ui rounded-lg border border-[var(--line)] bg-[var(--surface-elevated)] px-3.5 py-2.5 text-sm text-[var(--ink)] placeholder:text-[var(--muted)]/70 focus:border-[var(--gold)] focus:outline-none"
           />
           <input
@@ -257,7 +447,7 @@ export function AdminPanel({
             type="search"
             value={query}
             onChange={(e) => setQuery(e.target.value)}
-            placeholder="Cari nama atau email…"
+            placeholder="Cari nama, email, atau nomor…"
             aria-label="Cari pembaca"
             className="font-sans-ui w-full rounded-lg border border-[var(--line)] bg-[var(--surface-elevated)] py-2 pr-3 pl-9 text-xs text-[var(--ink)] placeholder:text-[var(--muted)]/70 focus:border-[var(--gold)] focus:outline-none"
           />
@@ -274,191 +464,196 @@ export function AdminPanel({
           </p>
           <p className="font-sans-ui mt-1.5 text-xs text-[var(--muted)]">
             {requests.length === 0
-              ? 'Saat pembaca masuk dengan Google dan mengajukan izin, permohonannya akan muncul secara langsung di sini.'
+              ? 'Saat pembaca masuk lewat Google, Apple, atau nomor telepon dan mengajukan izin, permohonannya akan muncul secara langsung di sini.'
               : 'Ubah kata kunci pencarian atau pilih tab status lain.'}
           </p>
         </div>
       ) : (
         <ul className="divide-y divide-[var(--line)] border-y border-[var(--line)]">
-          {filteredRequests.map((req) => (
-            <li key={req.id} className="flex flex-col gap-3 py-5">
-              <div className="flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between">
-                <div className="min-w-0">
-                  <div className="flex flex-wrap items-center gap-x-2.5 gap-y-1 font-sans-ui">
-                    <h3 className="font-serif-editorial text-xl font-semibold text-[var(--ink)]">
-                      {req.name}
-                    </h3>
-                    <span className="text-[var(--muted)]">·</span>
-                    <span
-                      className={`inline-flex items-center gap-1.5 text-xs font-medium ${STATUS_COLOR[req.status]}`}
-                    >
+          {filteredRequests.map((req) => {
+            const contact = req.email || req.phoneNumber || req.id;
+            return (
+              <li key={req.id} className="flex flex-col gap-3 py-5">
+                <div className="flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between">
+                  <div className="min-w-0">
+                    <div className="flex flex-wrap items-center gap-x-2.5 gap-y-1 font-sans-ui">
+                      <h3 className="font-serif-editorial text-xl font-semibold text-[var(--ink)]">
+                        {req.name}
+                      </h3>
+                      <span className="text-[var(--muted)]">·</span>
                       <span
-                        className={`h-1.5 w-1.5 rounded-full ${DOT_COLOR[req.status]}`}
-                        aria-hidden="true"
-                      />
-                      {STATUS_LABEL[req.status]}
-                    </span>
+                        className={`inline-flex items-center gap-1.5 text-xs font-medium ${STATUS_COLOR[req.status]}`}
+                      >
+                        <span
+                          className={`h-1.5 w-1.5 rounded-full ${DOT_COLOR[req.status]}`}
+                          aria-hidden="true"
+                        />
+                        {STATUS_LABEL[req.status]}
+                      </span>
+                    </div>
+                    <p className="font-sans-ui mt-0.5 text-xs text-[var(--muted)] break-all">
+                      {contact} <span className="mx-1.5">·</span>{' '}
+                      <span>{getProviderLabel(req.provider)}</span>{' '}
+                      <span className="mx-1.5">·</span>{' '}
+                      <span className="tabular-nums">{formatIndonesianDate(req.updatedAt)}</span>
+                    </p>
+                    {req.message && (
+                      <p className="font-serif-editorial mt-2 text-base italic text-[var(--ink)]/90">
+                        “{req.message}”
+                      </p>
+                    )}
+                    {req.authorNote && (
+                      <p className="font-sans-ui mt-1 text-xs text-[var(--muted)]">
+                        Catatan penulis: <span className="italic">{req.authorNote}</span>
+                      </p>
+                    )}
                   </div>
-                  <p className="font-sans-ui mt-0.5 text-xs text-[var(--muted)] break-all">
-                    {req.email} <span className="mx-1.5">·</span>{' '}
-                    <span className="tabular-nums">{formatIndonesianDate(req.updatedAt)}</span>
-                  </p>
-                  {req.message && (
-                    <p className="font-serif-editorial mt-2 text-base italic text-[var(--ink)]/90">
-                      “{req.message}”
-                    </p>
-                  )}
-                  {req.authorNote && (
-                    <p className="font-sans-ui mt-1 text-xs text-[var(--muted)]">
-                      Catatan penulis: <span className="italic">{req.authorNote}</span>
-                    </p>
-                  )}
+
+                  <div className="flex flex-wrap items-center gap-2 shrink-0 font-sans-ui">
+                    {req.status !== 'approved' && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setRejectingId(null);
+                          onApprove(req.id);
+                        }}
+                        className="inline-flex cursor-pointer items-center gap-1.5 rounded-full bg-[#1c1747] px-3.5 py-1.5 text-xs font-medium text-[#fff3d6] transition-colors duration-200 hover:bg-[#2c2564] dark:bg-[#7dd3a8] dark:text-[#110e24] dark:hover:bg-[#9be0bd]"
+                      >
+                        <Check className="h-3.5 w-3.5" aria-hidden="true" />
+                        Izinkan
+                      </button>
+                    )}
+
+                    {req.status === 'pending' && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setRejectingId(rejectingId === req.id ? null : req.id);
+                          setRejectNote(req.authorNote ?? '');
+                          setConfirmDeleteId(null);
+                          setConfirmRevokeId(null);
+                        }}
+                        className="inline-flex cursor-pointer items-center gap-1.5 rounded-full border border-[var(--line)] px-3.5 py-1.5 text-xs font-medium text-[var(--status-rejected)] transition-colors duration-200 hover:bg-[var(--surface)]"
+                      >
+                        <X className="h-3.5 w-3.5" aria-hidden="true" />
+                        Tolak
+                      </button>
+                    )}
+
+                    {req.status === 'approved' && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setConfirmRevokeId(confirmRevokeId === req.id ? null : req.id);
+                          setConfirmDeleteId(null);
+                          setRejectingId(null);
+                        }}
+                        className="inline-flex cursor-pointer items-center gap-1.5 rounded-full border border-[var(--line)] px-3.5 py-1.5 text-xs font-medium text-[var(--ink)] transition-colors duration-200 hover:bg-[var(--surface)]"
+                      >
+                        Cabut izin
+                      </button>
+                    )}
+
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setConfirmDeleteId(confirmDeleteId === req.id ? null : req.id);
+                        setConfirmRevokeId(null);
+                        setRejectingId(null);
+                      }}
+                      aria-label={`Hapus data ${req.name}`}
+                      className="inline-flex cursor-pointer items-center rounded-full p-2 text-[var(--muted)] transition-colors duration-200 hover:bg-[var(--surface)] hover:text-[var(--status-rejected)]"
+                    >
+                      <Trash2 className="h-3.5 w-3.5" aria-hidden="true" />
+                    </button>
+                  </div>
                 </div>
 
-                <div className="flex flex-wrap items-center gap-2 shrink-0 font-sans-ui">
-                  {req.status !== 'approved' && (
-                    <button
-                      type="button"
-                      onClick={() => {
-                        setRejectingId(null);
-                        onApprove(req.id);
-                      }}
-                      className="inline-flex cursor-pointer items-center gap-1.5 rounded-full bg-[#1c1747] px-3.5 py-1.5 text-xs font-medium text-[#fff3d6] transition-colors duration-200 hover:bg-[#2c2564] dark:bg-[#7dd3a8] dark:text-[#110e24] dark:hover:bg-[#9be0bd]"
-                    >
-                      <Check className="h-3.5 w-3.5" aria-hidden="true" />
-                      Izinkan
-                    </button>
-                  )}
+                {rejectingId === req.id && (
+                  <div className="flex flex-col gap-2 rounded-lg bg-[var(--surface)] p-3.5 font-sans-ui text-xs sm:flex-row sm:items-center">
+                    <input
+                      type="text"
+                      maxLength={MAX_NOTE_LENGTH}
+                      value={rejectNote}
+                      onChange={(e) => setRejectNote(e.target.value)}
+                      placeholder="Alasan penolakan (opsional)…"
+                      className="flex-1 rounded-md border border-[var(--line)] bg-[var(--surface-elevated)] px-3 py-1.5 text-xs text-[var(--ink)] focus:border-[var(--gold)] focus:outline-none"
+                    />
+                    <div className="flex items-center gap-2">
+                      <button
+                        type="button"
+                        onClick={() => {
+                          onReject(req.id, rejectNote.slice(0, MAX_NOTE_LENGTH));
+                          setRejectingId(null);
+                          setRejectNote('');
+                        }}
+                        className="cursor-pointer rounded-full bg-[var(--status-rejected)] px-3.5 py-1.5 font-medium text-white"
+                      >
+                        Konfirmasi tolak
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setRejectingId(null)}
+                        className="cursor-pointer px-2 text-[var(--muted)] hover:underline"
+                      >
+                        Batal
+                      </button>
+                    </div>
+                  </div>
+                )}
 
-                  {req.status === 'pending' && (
+                {confirmRevokeId === req.id && (
+                  <div className="flex flex-wrap items-center gap-3 rounded-lg bg-[var(--surface)] p-3 font-sans-ui text-xs">
+                    <span className="text-[var(--ink)]">
+                      Cabut izin membaca untuk <strong>{contact}</strong>?
+                    </span>
                     <button
                       type="button"
                       onClick={() => {
-                        setRejectingId(rejectingId === req.id ? null : req.id);
-                        setRejectNote(req.authorNote ?? '');
-                        setConfirmDeleteId(null);
+                        onRevoke(req.id);
                         setConfirmRevokeId(null);
                       }}
-                      className="inline-flex cursor-pointer items-center gap-1.5 rounded-full border border-[var(--line)] px-3.5 py-1.5 text-xs font-medium text-[var(--status-rejected)] transition-colors duration-200 hover:bg-[var(--surface)]"
+                      className="cursor-pointer font-medium text-[var(--status-rejected)] hover:underline"
                     >
-                      <X className="h-3.5 w-3.5" aria-hidden="true" />
-                      Tolak
-                    </button>
-                  )}
-
-                  {req.status === 'approved' && (
-                    <button
-                      type="button"
-                      onClick={() => {
-                        setConfirmRevokeId(confirmRevokeId === req.id ? null : req.id);
-                        setConfirmDeleteId(null);
-                        setRejectingId(null);
-                      }}
-                      className="inline-flex cursor-pointer items-center gap-1.5 rounded-full border border-[var(--line)] px-3.5 py-1.5 text-xs font-medium text-[var(--ink)] transition-colors duration-200 hover:bg-[var(--surface)]"
-                    >
-                      Cabut izin
-                    </button>
-                  )}
-
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setConfirmDeleteId(confirmDeleteId === req.id ? null : req.id);
-                      setConfirmRevokeId(null);
-                      setRejectingId(null);
-                    }}
-                    aria-label={`Hapus data ${req.name}`}
-                    className="inline-flex cursor-pointer items-center rounded-full p-2 text-[var(--muted)] transition-colors duration-200 hover:bg-[var(--surface)] hover:text-[var(--status-rejected)]"
-                  >
-                    <Trash2 className="h-3.5 w-3.5" aria-hidden="true" />
-                  </button>
-                </div>
-              </div>
-
-              {rejectingId === req.id && (
-                <div className="flex flex-col gap-2 rounded-lg bg-[var(--surface)] p-3.5 font-sans-ui text-xs sm:flex-row sm:items-center">
-                  <input
-                    type="text"
-                    maxLength={MAX_NOTE_LENGTH}
-                    value={rejectNote}
-                    onChange={(e) => setRejectNote(e.target.value)}
-                    placeholder="Alasan penolakan (opsional)…"
-                    className="flex-1 rounded-md border border-[var(--line)] bg-[var(--surface-elevated)] px-3 py-1.5 text-xs text-[var(--ink)] focus:border-[var(--gold)] focus:outline-none"
-                  />
-                  <div className="flex items-center gap-2">
-                    <button
-                      type="button"
-                      onClick={() => {
-                        onReject(req.id, rejectNote.slice(0, MAX_NOTE_LENGTH));
-                        setRejectingId(null);
-                        setRejectNote('');
-                      }}
-                      className="cursor-pointer rounded-full bg-[var(--status-rejected)] px-3.5 py-1.5 font-medium text-white"
-                    >
-                      Konfirmasi tolak
+                      Ya, cabut
                     </button>
                     <button
                       type="button"
-                      onClick={() => setRejectingId(null)}
-                      className="cursor-pointer px-2 text-[var(--muted)] hover:underline"
+                      onClick={() => setConfirmRevokeId(null)}
+                      className="cursor-pointer text-[var(--muted)] hover:underline"
                     >
                       Batal
                     </button>
                   </div>
-                </div>
-              )}
+                )}
 
-              {confirmRevokeId === req.id && (
-                <div className="flex flex-wrap items-center gap-3 rounded-lg bg-[var(--surface)] p-3 font-sans-ui text-xs">
-                  <span className="text-[var(--ink)]">
-                    Cabut izin membaca untuk <strong>{req.email}</strong>?
-                  </span>
-                  <button
-                    type="button"
-                    onClick={() => {
-                      onRevoke(req.id);
-                      setConfirmRevokeId(null);
-                    }}
-                    className="cursor-pointer font-medium text-[var(--status-rejected)] hover:underline"
-                  >
-                    Ya, cabut
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => setConfirmRevokeId(null)}
-                    className="cursor-pointer text-[var(--muted)] hover:underline"
-                  >
-                    Batal
-                  </button>
-                </div>
-              )}
-
-              {confirmDeleteId === req.id && (
-                <div className="flex flex-wrap items-center gap-3 rounded-lg bg-[var(--surface)] p-3 font-sans-ui text-xs">
-                  <span className="text-[var(--ink)]">
-                    Hapus catatan permohonan <strong>{req.email}</strong> dari daftar?
-                  </span>
-                  <button
-                    type="button"
-                    onClick={() => {
-                      onDelete(req.id);
-                      setConfirmDeleteId(null);
-                    }}
-                    className="cursor-pointer font-medium text-[var(--status-rejected)] hover:underline"
-                  >
-                    Ya, hapus
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => setConfirmDeleteId(null)}
-                    className="cursor-pointer text-[var(--muted)] hover:underline"
-                  >
-                    Batal
-                  </button>
-                </div>
-              )}
-            </li>
-          ))}
+                {confirmDeleteId === req.id && (
+                  <div className="flex flex-wrap items-center gap-3 rounded-lg bg-[var(--surface)] p-3 font-sans-ui text-xs">
+                    <span className="text-[var(--ink)]">
+                      Hapus catatan permohonan <strong>{contact}</strong> dari daftar?
+                    </span>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        onDelete(req.id);
+                        setConfirmDeleteId(null);
+                      }}
+                      className="cursor-pointer font-medium text-[var(--status-rejected)] hover:underline"
+                    >
+                      Ya, hapus
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setConfirmDeleteId(null)}
+                      className="cursor-pointer text-[var(--muted)] hover:underline"
+                    >
+                      Batal
+                    </button>
+                  </div>
+                )}
+              </li>
+            );
+          })}
         </ul>
       )}
 

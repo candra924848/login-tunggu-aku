@@ -2,9 +2,13 @@ export type AccessStatus = 'pending' | 'approved' | 'rejected';
 
 export type ThemeMode = 'light' | 'dark';
 
+export type AuthProviderKind = 'google' | 'apple' | 'phone';
+
 export interface AccessRequest {
   id: string;
   email: string;
+  phoneNumber?: string;
+  provider?: AuthProviderKind;
   uid?: string | null;
   name: string;
   message: string;
@@ -16,7 +20,10 @@ export interface AccessRequest {
 
 export interface AuthSession {
   uid: string;
+  accessKey: string;
   email: string;
+  phoneNumber?: string;
+  provider: AuthProviderKind;
   name: string;
   photoURL?: string;
   role: 'author' | 'reader';

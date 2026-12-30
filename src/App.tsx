@@ -1,5 +1,12 @@
-import { useCallback, useEffect, useMemo, useState } from 'react';
-import { onAuthStateChanged, signInWithPopup, signOut } from 'firebase/auth';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import {
+  onAuthStateChanged,
+  RecaptchaVerifier,
+  signInWithPhoneNumber,
+  signInWithPopup,
+  signOut,
+  type ConfirmationResult,
+} from 'firebase/auth';
 import {
   collection,
   deleteDoc,
@@ -19,6 +26,7 @@ import { AdminPanel } from './components/AdminPanel';
 import { NovelView } from './components/NovelView';
 import { NOVEL_SHORT_TITLE } from './data/novelData';
 import {
+  appleProvider,
   auth,
   db,
   googleProvider,
@@ -27,15 +35,23 @@ import {
   testFirestoreConnection,
   translateFirebaseError,
 } from './firebase';
-import type { AccessRequest, AccessStatus, AuthSession, ThemeMode } from './types';
+import type {
+  AccessRequest,
+  AccessStatus,
+  AuthProviderKind,
+  AuthSession,
+  ThemeMode,
+} from './types';
 import {
   deriveDisplayName,
+  detectProviderKind,
   isAuthorEmail,
   loadTheme,
   MAX_MESSAGE_LENGTH,
   MAX_NAME_LENGTH,
   MAX_NOTE_LENGTH,
   normalizeEmail,
+  normalizePhoneNumber,
   saveTheme,
 } from './utils/accessStore';
 
@@ -43,15 +59,27 @@ type ActiveView = 'novel' | 'admin';
 
 const COLLECTION_NAME = 'accessRequests';
 
+function parseProvider(value: unknown): AuthProviderKind | undefined {
+  if (value === 'google' || value === 'apple' || value === 'phone') return value;
+  return undefined;
+}
+
 function parseAccessRequest(id: string, data: Record<string, unknown>): AccessRequest {
   const rawStatus = data.status;
   const status: AccessStatus =
     rawStatus === 'approved' || rawStatus === 'rejected' ? rawStatus : 'pending';
+  const email = typeof data.email === 'string' ? data.email : '';
+  const phoneNumber = typeof data.phoneNumber === 'string' ? data.phoneNumber : undefined;
   return {
     id,
-    email: typeof data.email === 'string' ? data.email : id,
+    email,
+    phoneNumber,
+    provider: parseProvider(data.provider),
     uid: typeof data.uid === 'string' ? data.uid : null,
-    name: typeof data.name === 'string' ? data.name : deriveDisplayName(id),
+    name:
+      typeof data.name === 'string'
+        ? data.name
+        : deriveDisplayName(email, null, phoneNumber),
     message: typeof data.message === 'string' ? data.message : '',
     status,
     authorNote: typeof data.authorNote === 'string' ? data.authorNote : undefined,
@@ -70,8 +98,32 @@ export default function App() {
   const [requestLoaded, setRequestLoaded] = useState(false);
   const [activeView, setActiveView] = useState<ActiveView>('novel');
   const [actionLoading, setActionLoading] = useState(false);
+  const [activeLoginMethod, setActiveLoginMethod] = useState<AuthProviderKind | null>(null);
+  const [phoneStep, setPhoneStep] = useState<'idle' | 'code_sent'>('idle');
+  const [pendingPhoneNumber, setPendingPhoneNumber] = useState('');
+  const [retryNonce, setRetryNonce] = useState(0);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
+
+  const recaptchaRef = useRef<RecaptchaVerifier | null>(null);
+  const confirmationRef = useRef<ConfirmationResult | null>(null);
+
+  const clearRecaptcha = useCallback(() => {
+    if (recaptchaRef.current) {
+      try {
+        recaptchaRef.current.clear();
+      } catch {
+        // Ignore cleanup errors if element already detached
+      }
+      recaptchaRef.current = null;
+    }
+  }, []);
+
+  useEffect(() => {
+    return () => {
+      clearRecaptcha();
+    };
+  }, [clearRecaptcha]);
 
   useEffect(() => {
     const root = document.documentElement;
@@ -91,19 +143,30 @@ export default function App() {
 
   useEffect(() => {
     const unsubscribe = onAuthStateChanged(auth, (user) => {
-      if (user && user.email) {
-        const email = normalizeEmail(user.email);
+      if (user && (user.email || user.phoneNumber)) {
+        const email = user.email ? normalizeEmail(user.email) : '';
+        const phoneNumber = user.phoneNumber ? normalizePhoneNumber(user.phoneNumber) : undefined;
+        const accessKey = email || phoneNumber || user.uid;
+        const provider = detectProviderKind(user.providerData, !email && Boolean(phoneNumber));
         const role: 'author' | 'reader' =
-          isAuthorEmail(email) && user.emailVerified ? 'author' : 'reader';
+          email && isAuthorEmail(email) && user.emailVerified ? 'author' : 'reader';
+
         setSession({
           uid: user.uid,
+          accessKey,
           email,
-          name: deriveDisplayName(email, user.displayName),
+          phoneNumber,
+          provider,
+          name: deriveDisplayName(email, user.displayName, phoneNumber),
           photoURL: user.photoURL ?? undefined,
           role,
           loggedInAt: new Date().toISOString(),
         });
         setActiveView(role === 'author' ? 'admin' : 'novel');
+        setPhoneStep('idle');
+        setPendingPhoneNumber('');
+        confirmationRef.current = null;
+        clearRecaptcha();
         setErrorMessage(null);
         setRequestLoaded(false);
       } else {
@@ -116,13 +179,13 @@ export default function App() {
       setAuthReady(true);
     });
     return unsubscribe;
-  }, []);
+  }, [clearRecaptcha]);
 
-  const sessionEmail = session?.email ?? '';
+  const sessionAccessKey = session?.accessKey ?? '';
   const sessionRole = session?.role ?? null;
 
   useEffect(() => {
-    if (!authReady || !sessionEmail || !sessionRole) return;
+    if (!authReady || !sessionAccessKey || !sessionRole) return;
 
     if (sessionRole === 'author') {
       const q = query(
@@ -149,8 +212,8 @@ export default function App() {
       return unsubscribe;
     }
 
-    const docPath = `${COLLECTION_NAME}/${sessionEmail}`;
-    const docRef = doc(db, COLLECTION_NAME, sessionEmail);
+    const docPath = `${COLLECTION_NAME}/${sessionAccessKey}`;
+    const docRef = doc(db, COLLECTION_NAME, sessionAccessKey);
     const unsubscribe = onSnapshot(
       docRef,
       (snapshot) => {
@@ -171,7 +234,7 @@ export default function App() {
       }
     );
     return unsubscribe;
-  }, [authReady, sessionEmail, sessionRole]);
+  }, [authReady, sessionAccessKey, sessionRole, retryNonce]);
 
   const pendingCount = useMemo(
     () => requests.filter((req) => req.status === 'pending').length,
@@ -184,6 +247,7 @@ export default function App() {
 
   const handleGoogleLogin = async () => {
     setActionLoading(true);
+    setActiveLoginMethod('google');
     setErrorMessage(null);
     try {
       await signInWithPopup(auth, googleProvider);
@@ -191,25 +255,102 @@ export default function App() {
       setErrorMessage(translateFirebaseError(error));
     } finally {
       setActionLoading(false);
+      setActiveLoginMethod(null);
     }
   };
 
-  const handleSubmitRequest = async (rawMessage: string) => {
+  const handleAppleLogin = async () => {
+    setActionLoading(true);
+    setActiveLoginMethod('apple');
+    setErrorMessage(null);
+    try {
+      await signInWithPopup(auth, appleProvider);
+    } catch (error) {
+      setErrorMessage(translateFirebaseError(error));
+    } finally {
+      setActionLoading(false);
+      setActiveLoginMethod(null);
+    }
+  };
+
+  const handleSendPhoneOtp = async (phoneNumber: string) => {
+    setActionLoading(true);
+    setActiveLoginMethod('phone');
+    setErrorMessage(null);
+    try {
+      clearRecaptcha();
+      const verifier = new RecaptchaVerifier(auth, 'recaptcha-container', {
+        size: 'invisible',
+      });
+      recaptchaRef.current = verifier;
+      const confirmation = await signInWithPhoneNumber(auth, phoneNumber, verifier);
+      confirmationRef.current = confirmation;
+      setPendingPhoneNumber(phoneNumber);
+      setPhoneStep('code_sent');
+      setNotice('Kode OTP telah dikirim melalui SMS.');
+    } catch (error) {
+      clearRecaptcha();
+      setErrorMessage(translateFirebaseError(error));
+    } finally {
+      setActionLoading(false);
+      setActiveLoginMethod(null);
+    }
+  };
+
+  const handleVerifyPhoneOtp = async (code: string) => {
+    const confirmation = confirmationRef.current;
+    if (!confirmation) {
+      setPhoneStep('idle');
+      setErrorMessage('Sesi verifikasi sudah berakhir. Silakan kirim ulang kode OTP.');
+      return;
+    }
+    setActionLoading(true);
+    setActiveLoginMethod('phone');
+    setErrorMessage(null);
+    try {
+      await confirmation.confirm(code);
+    } catch (error) {
+      setErrorMessage(translateFirebaseError(error));
+    } finally {
+      setActionLoading(false);
+      setActiveLoginMethod(null);
+    }
+  };
+
+  const handleResetPhoneStep = () => {
+    clearRecaptcha();
+    confirmationRef.current = null;
+    setPhoneStep('idle');
+    setPendingPhoneNumber('');
+    setErrorMessage(null);
+  };
+
+  const handleSubmitRequest = async (rawMessage: string, customName?: string) => {
     if (!session || session.role !== 'reader') return;
     setActionLoading(true);
     setErrorMessage(null);
-    const docPath = `${COLLECTION_NAME}/${session.email}`;
+    const docPath = `${COLLECTION_NAME}/${session.accessKey}`;
     const now = new Date().toISOString();
+    const finalName = deriveDisplayName(
+      session.email,
+      customName || session.name,
+      session.phoneNumber
+    );
     try {
-      await setDoc(doc(db, COLLECTION_NAME, session.email), {
+      const payload: Record<string, unknown> = {
         email: session.email,
+        provider: session.provider,
         uid: session.uid,
-        name: session.name.slice(0, MAX_NAME_LENGTH),
+        name: finalName.slice(0, MAX_NAME_LENGTH),
         message: rawMessage.trim().slice(0, MAX_MESSAGE_LENGTH),
         status: 'pending',
         requestedAt: now,
         updatedAt: now,
-      });
+      };
+      if (session.phoneNumber) {
+        payload.phoneNumber = session.phoneNumber;
+      }
+      await setDoc(doc(db, COLLECTION_NAME, session.accessKey), payload);
       setNotice('Permohonan izin membaca telah dikirim ke penulis.');
     } catch (error) {
       handleFirestoreError(error, OperationType.CREATE, docPath);
@@ -226,16 +367,21 @@ export default function App() {
     const docPath = `${COLLECTION_NAME}/${requestId}`;
     const now = new Date().toISOString();
     try {
-      await updateDoc(doc(db, COLLECTION_NAME, requestId), {
+      const payload: Record<string, unknown> = {
         email: session.email,
+        provider: session.provider,
         uid: session.uid,
-        name: session.name.slice(0, MAX_NAME_LENGTH),
+        name: (currentRequest?.name || session.name).slice(0, MAX_NAME_LENGTH),
         message: (rawMessage.trim() || currentRequest?.message || '').slice(0, MAX_MESSAGE_LENGTH),
         status: 'pending',
         authorNote: deleteField(),
         requestedAt: now,
         updatedAt: now,
-      });
+      };
+      if (session.phoneNumber) {
+        payload.phoneNumber = session.phoneNumber;
+      }
+      await updateDoc(doc(db, COLLECTION_NAME, requestId), payload);
       setNotice('Pengajuan ulang izin telah dikirim.');
     } catch (error) {
       handleFirestoreError(error, OperationType.UPDATE, docPath);
@@ -262,10 +408,10 @@ export default function App() {
 
   const handleRefreshStatus = useCallback(async () => {
     if (!session || session.role !== 'reader') return;
-    const docPath = `${COLLECTION_NAME}/${session.email}`;
+    const docPath = `${COLLECTION_NAME}/${session.accessKey}`;
     setErrorMessage(null);
     try {
-      const snap = await getDoc(doc(db, COLLECTION_NAME, session.email));
+      const snap = await getDoc(doc(db, COLLECTION_NAME, session.accessKey));
       if (!snap.exists()) {
         setCurrentRequest(null);
         setRequestLoaded(true);
@@ -291,6 +437,7 @@ export default function App() {
 
   const handleLogout = async () => {
     setErrorMessage(null);
+    handleResetPhoneStep();
     try {
       await signOut(auth);
       setActiveView('novel');
@@ -360,32 +507,42 @@ export default function App() {
     }
   };
 
-  const handleAddPreApproved = async (rawEmail: string, rawName: string) => {
-    const email = normalizeEmail(rawEmail);
-    const displayName = deriveDisplayName(email, rawName);
-    const docPath = `${COLLECTION_NAME}/${email}`;
+  const handleAddPreApproved = async (rawIdentifier: string, rawName: string) => {
+    const isEmail = rawIdentifier.includes('@');
+    const email = isEmail ? normalizeEmail(rawIdentifier) : '';
+    const phoneNumber = !isEmail ? normalizePhoneNumber(rawIdentifier) : undefined;
+    const accessKey = email || phoneNumber || '';
+    if (!accessKey) return;
+
+    const displayName = deriveDisplayName(email, rawName, phoneNumber);
+    const docPath = `${COLLECTION_NAME}/${accessKey}`;
     const now = new Date().toISOString();
-    const existing = requests.find((req) => req.email === email);
+    const existing = requests.find((req) => req.id === accessKey);
     setErrorMessage(null);
     try {
       if (existing) {
-        await updateDoc(doc(db, COLLECTION_NAME, email), {
+        await updateDoc(doc(db, COLLECTION_NAME, accessKey), {
           name: (rawName.trim() || existing.name).slice(0, MAX_NAME_LENGTH),
           status: 'approved',
           authorNote: deleteField(),
           updatedAt: now,
         });
-        setNotice(`Izin untuk ${email} langsung disetujui.`);
+        setNotice(`Izin untuk ${accessKey} langsung disetujui.`);
       } else {
-        await setDoc(doc(db, COLLECTION_NAME, email), {
+        const payload: Record<string, unknown> = {
           email,
+          provider: isEmail ? 'google' : 'phone',
           uid: null,
           name: displayName,
           message: 'Diizinkan langsung oleh penulis',
           status: 'approved',
           requestedAt: now,
           updatedAt: now,
-        });
+        };
+        if (phoneNumber) {
+          payload.phoneNumber = phoneNumber;
+        }
+        await setDoc(doc(db, COLLECTION_NAME, accessKey), payload);
         setNotice(`${displayName} ditambahkan ke daftar pembaca diizinkan.`);
       }
     } catch (error) {
@@ -406,11 +563,18 @@ export default function App() {
           requestLoaded={requestLoaded}
           authLoading={!authReady}
           actionLoading={actionLoading}
+          activeLoginMethod={activeLoginMethod}
+          phoneStep={phoneStep}
+          pendingPhoneNumber={pendingPhoneNumber}
           errorMessage={errorMessage}
           theme={theme}
           onToggleTheme={toggleTheme}
           onGoogleLogin={() => void handleGoogleLogin()}
-          onSubmitRequest={(msg) => void handleSubmitRequest(msg)}
+          onAppleLogin={() => void handleAppleLogin()}
+          onSendPhoneOtp={(phone) => void handleSendPhoneOtp(phone)}
+          onVerifyPhoneOtp={(code) => void handleVerifyPhoneOtp(code)}
+          onResetPhoneStep={handleResetPhoneStep}
+          onSubmitRequest={(msg, customName) => void handleSubmitRequest(msg, customName)}
           onReRequest={(id, msg) => void handleReRequest(id, msg)}
           onWithdraw={(id) => void handleWithdraw(id)}
           onRefreshStatus={() => void handleRefreshStatus()}
@@ -472,7 +636,11 @@ export default function App() {
               onReject={(id, note) => void handleReject(id, note)}
               onRevoke={(id) => void handleRevoke(id)}
               onDelete={(id) => void handleDelete(id)}
-              onAddPreApproved={(email, name) => void handleAddPreApproved(email, name)}
+              onAddPreApproved={(identifier, name) => void handleAddPreApproved(identifier, name)}
+              onRetry={() => {
+                setErrorMessage(null);
+                setRetryNonce((n) => n + 1);
+              }}
               onBackToNovel={() => setActiveView('novel')}
             />
           </div>
