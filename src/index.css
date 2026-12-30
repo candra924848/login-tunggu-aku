@@ -1,0 +1,124 @@
+@import "tailwindcss";
+@custom-variant dark (&:where(.dark, .dark *));
+
+:root {
+  color-scheme: light;
+  --bg: #fbf5ee;
+  --surface: #f3e8dc;
+  --surface-elevated: #fffaf4;
+  --ink: #2a1f33;
+  --muted: #6b5a70;
+  --accent: #b5483a;
+  --gold: #a8742a;
+  --line: #dccbbb;
+  --h1: #1c1747;
+  --h2: #7a3b6e;
+  --h3: #ef7b5c;
+  --hink: #fff3d6;
+  --status-pending: #9a6518;
+  --status-approved: #266346;
+  --status-rejected: #a2332a;
+  --nav-h: 3.75rem;
+}
+
+.dark {
+  color-scheme: dark;
+  --bg: #110e24;
+  --surface: #1b1634;
+  --surface-elevated: #231d42;
+  --ink: #f4e9d8;
+  --muted: #b7a9c4;
+  --accent: #ef8a6c;
+  --gold: #f6c67a;
+  --line: #3a2f58;
+  --status-pending: #f6c67a;
+  --status-approved: #7dd3a8;
+  --status-rejected: #f2968c;
+}
+
+@layer base {
+  html {
+    scroll-behavior: smooth;
+    scroll-padding-top: calc(var(--nav-h) + 1rem);
+  }
+
+  body {
+    background-color: var(--bg);
+    color: var(--ink);
+    font-family: "Crimson Text", Georgia, "Times New Roman", serif;
+    overflow-x: clip;
+    -webkit-font-smoothing: antialiased;
+  }
+
+  :focus-visible {
+    outline: 2px solid var(--gold);
+    outline-offset: 3px;
+  }
+}
+
+.font-serif-editorial {
+  font-family: "Crimson Text", Georgia, "Times New Roman", serif;
+}
+
+.font-sans-ui {
+  font-family: "Poppins", system-ui, -apple-system, sans-serif;
+}
+
+.hero-dusk {
+  background: linear-gradient(180deg, var(--h1) 0%, var(--h2) 64%, var(--h3) 100%);
+  color: var(--hink);
+}
+
+.read-dusk {
+  background: linear-gradient(180deg, var(--h1) 0%, var(--h2) 100%);
+  color: var(--hink);
+}
+
+.prolog-drop::first-letter {
+  font-size: 4.1rem;
+  float: left;
+  line-height: 0.84;
+  padding: 0.3rem 0.65rem 0 0;
+  color: var(--accent);
+  font-weight: 600;
+}
+
+/* 3D Flip Book Cover */
+.book-scene {
+  perspective: 1400px;
+}
+
+.book-card {
+  position: relative;
+  width: 100%;
+  height: 100%;
+  transform-style: preserve-3d;
+  transition: transform 0.75s cubic-bezier(0.22, 0.61, 0.36, 1);
+}
+
+.book-scene.is-flipped .book-card {
+  transform: rotateY(180deg);
+}
+
+.book-face {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  backface-visibility: hidden;
+  -webkit-backface-visibility: hidden;
+  overflow: hidden;
+}
+
+.book-back {
+  transform: rotateY(180deg);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  html {
+    scroll-behavior: auto;
+  }
+  .book-card {
+    transition: none;
+  }
+}

@@ -1,0 +1,6 @@
+{
+  "name": "Tunggu Aku di Periode Selanjutnya",
+  "description": "Portal akses dan situs pengantar novel “Tunggu Aku di Periode Selanjutnya” karya Chandra Purna Irawan dengan login akun Google dan sistem izin membaca dari penulis.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
