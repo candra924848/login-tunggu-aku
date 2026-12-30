@@ -464,7 +464,7 @@ export function AdminPanel({
 
       <p className="font-sans-ui mt-6 text-[11px] leading-relaxed text-[var(--muted)]">
         Data tersinkronisasi secara langsung dengan Cloud Firestore pada proyek Firebase{' '}
-        <span className="text-[var(--ink)]">data-pembaca-novel</span>.
+        <span className="text-[var(--ink)]">pembaca</span>.
       </p>
     </main>
   );

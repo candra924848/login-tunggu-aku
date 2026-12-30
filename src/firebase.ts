@@ -4,13 +4,13 @@ import { GoogleAuthProvider, getAuth } from 'firebase/auth';
 import { doc, getDocFromServer, getFirestore } from 'firebase/firestore';
 
 const firebaseConfig = {
-  apiKey: 'AIzaSyCqiu_Wt-4YZrLUmFiBbXbjXiqE8EPFlXk',
-  authDomain: 'data-pembaca-novel.firebaseapp.com',
-  projectId: 'data-pembaca-novel',
-  storageBucket: 'data-pembaca-novel.firebasestorage.app',
-  messagingSenderId: '447684527729',
-  appId: '1:447684527729:web:0f884e246e32000fc8fdd0',
-  measurementId: 'G-WQG8WVFTGR',
+  apiKey: 'AIzaSyDr8ffLsQsiYHPAXwQCmwxRAznIUV3wE1U',
+  authDomain: 'pembaca.firebaseapp.com',
+  projectId: 'pembaca',
+  storageBucket: 'pembaca.firebasestorage.app',
+  messagingSenderId: '180987043598',
+  appId: '1:180987043598:web:04e8a4a363a2692a79c15f',
+  measurementId: 'G-WMLKNYBDN9',
 };
 
 export const app = initializeApp(firebaseConfig);
