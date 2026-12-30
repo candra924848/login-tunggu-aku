@@ -11,7 +11,6 @@ import {
   XCircle,
 } from 'lucide-react';
 import {
-  AUTHOR_EMAIL,
   AUTHOR_NAME,
   NOVEL_SHORT_TITLE,
   NOVEL_TAGLINE,
@@ -190,8 +189,8 @@ export function AccessGate({
                   </button>
 
                   <p className="font-sans-ui border-t border-[var(--line)] pt-3.5 text-[11px] leading-relaxed text-[var(--muted)]">
-                    Penulis (<span className="text-[var(--ink)]">{AUTHOR_EMAIL}</span>) otomatis
-                    masuk ke Panel Izin Pembaca setelah login Google.
+                    Akses penulis akan otomatis diarahkan ke Panel Izin Pembaca setelah masuk dengan
+                    akun Google yang terdaftar.
                   </p>
                 </div>
               )}
@@ -311,8 +310,8 @@ export function AccessGate({
                     </div>
                     <div>
                       <dt className="text-[var(--muted)]">Penyetuju akses</dt>
-                      <dd className="mt-0.5 font-medium text-[var(--ink)] break-all">
-                        {AUTHOR_EMAIL}
+                      <dd className="mt-0.5 font-medium text-[var(--ink)]">
+                        {AUTHOR_NAME}
                       </dd>
                     </div>
                     {currentRequest.message && (
