@@ -5,10 +5,12 @@ import {
   Check,
   CheckCheck,
   Copy,
+  Lock,
   RefreshCw,
   Search,
   ShieldCheck,
   Trash2,
+  Unlock,
   UserPlus,
   X,
 } from 'lucide-react';
@@ -22,7 +24,7 @@ import {
   normalizeEmail,
 } from '../utils/accessStore';
 
-type FilterTab = 'all' | AccessStatus;
+type FilterTab = 'all' | AccessStatus | 'full';
 
 interface AdminPanelProps {
   requests: AccessRequest[];
@@ -30,8 +32,9 @@ interface AdminPanelProps {
   onApprove: (id: string) => void;
   onReject: (id: string, note: string) => void;
   onRevoke: (id: string) => void;
+  onToggleFullAccess: (id: string, fullAccess: boolean) => void;
   onDelete: (id: string) => void;
-  onAddPreApproved: (email: string, name: string) => void;
+  onAddPreApproved: (email: string, name: string, fullAccess: boolean) => void;
   onRetry: () => void;
   onBackToNovel: () => void;
 }
@@ -65,7 +68,7 @@ service cloud.firestore {
 
     function validBaseFields(data, emailId) {
       return data.keys().hasAll(['email', 'name', 'message', 'status', 'requestedAt', 'updatedAt'])
-        && data.keys().hasOnly(['email', 'uid', 'name', 'message', 'status', 'authorNote', 'requestedAt', 'updatedAt'])
+        && data.keys().hasOnly(['email', 'uid', 'name', 'message', 'status', 'authorNote', 'fullAccess', 'requestedAt', 'updatedAt'])
         && data.email is string
         && data.email == emailId
         && data.email.size() <= 254
@@ -80,7 +83,8 @@ service cloud.firestore {
         && data.updatedAt is string
         && data.updatedAt.size() <= 40
         && (!('uid' in data) || data.uid == null || (data.uid is string && data.uid.size() <= 128))
-        && (!('authorNote' in data) || (data.authorNote is string && data.authorNote.size() <= 240));
+        && (!('authorNote' in data) || (data.authorNote is string && data.authorNote.size() <= 240))
+        && (!('fullAccess' in data) || data.fullAccess is bool);
     }
 
     match /test/connection {
@@ -98,6 +102,7 @@ service cloud.firestore {
           && request.resource.data.status == 'pending'
           && request.resource.data.uid == request.auth.uid
           && !('authorNote' in request.resource.data)
+          && (!('fullAccess' in request.resource.data) || request.resource.data.fullAccess == false)
         )
       );
 
@@ -108,6 +113,7 @@ service cloud.firestore {
           && request.resource.data.status == 'pending'
           && request.resource.data.uid == request.auth.uid
           && !('authorNote' in request.resource.data)
+          && (!('fullAccess' in request.resource.data) || request.resource.data.fullAccess == false)
           && request.resource.data.email == resource.data.email
         )
       );
@@ -146,6 +152,7 @@ export function AdminPanel({
   onApprove,
   onReject,
   onRevoke,
+  onToggleFullAccess,
   onDelete,
   onAddPreApproved,
   onRetry,
@@ -155,6 +162,7 @@ export function AdminPanel({
   const [query, setQuery] = useState('');
   const [newEmail, setNewEmail] = useState('');
   const [newName, setNewName] = useState('');
+  const [newFullAccess, setNewFullAccess] = useState(false);
   const [addError, setAddError] = useState('');
 
   const [rejectingId, setRejectingId] = useState<string | null>(null);
@@ -178,15 +186,20 @@ export function AdminPanel({
   const counts = useMemo(() => {
     const pending = requests.filter((r) => r.status === 'pending').length;
     const approved = requests.filter((r) => r.status === 'approved').length;
+    const full = requests.filter((r) => r.status === 'approved' && r.fullAccess === true).length;
     const rejected = requests.filter((r) => r.status === 'rejected').length;
-    return { pending, approved, rejected, total: requests.length };
+    return { pending, approved, full, rejected, total: requests.length };
   }, [requests]);
 
   const filteredRequests = useMemo(() => {
     const q = query.trim().toLowerCase();
     return [...requests]
       .sort((a, b) => new Date(b.updatedAt).getTime() - new Date(a.updatedAt).getTime())
-      .filter((r) => (filter === 'all' ? true : r.status === filter))
+      .filter((r) => {
+        if (filter === 'all') return true;
+        if (filter === 'full') return r.status === 'approved' && r.fullAccess === true;
+        return r.status === filter;
+      })
       .filter((r) => {
         if (!q) return true;
         return (
@@ -209,15 +222,17 @@ export function AdminPanel({
       return;
     }
     setAddError('');
-    onAddPreApproved(cleaned, newName.slice(0, MAX_NAME_LENGTH));
+    onAddPreApproved(cleaned, newName.slice(0, MAX_NAME_LENGTH), newFullAccess);
     setNewEmail('');
     setNewName('');
+    setNewFullAccess(false);
   };
 
   const tabs: { key: FilterTab; label: string; count: number }[] = [
     { key: 'all', label: 'Semua', count: counts.total },
     { key: 'pending', label: 'Menunggu', count: counts.pending },
     { key: 'approved', label: 'Disetujui', count: counts.approved },
+    { key: 'full', label: 'Akses penuh', count: counts.full },
     { key: 'rejected', label: 'Ditolak', count: counts.rejected },
   ];
 
@@ -242,7 +257,7 @@ export function AdminPanel({
           </h1>
         </div>
 
-        <dl className="grid grid-cols-4 gap-5 border-t border-[var(--line)] pt-4 font-sans-ui sm:border-t-0 sm:pt-0">
+        <dl className="grid grid-cols-3 gap-x-5 gap-y-3 border-t border-[var(--line)] pt-4 font-sans-ui sm:grid-cols-5 sm:border-t-0 sm:pt-0">
           <div>
             <dt className="text-[11px] text-[var(--muted)]">Menunggu</dt>
             <dd className="mt-0.5 text-2xl font-semibold text-[var(--status-pending)] tabular-nums">
@@ -253,6 +268,12 @@ export function AdminPanel({
             <dt className="text-[11px] text-[var(--muted)]">Disetujui</dt>
             <dd className="mt-0.5 text-2xl font-semibold text-[var(--status-approved)] tabular-nums">
               {counts.approved}
+            </dd>
+          </div>
+          <div>
+            <dt className="text-[11px] text-[var(--muted)]">Akses Penuh</dt>
+            <dd className="mt-0.5 text-2xl font-semibold text-[var(--gold)] tabular-nums">
+              {counts.full}
             </dd>
           </div>
           <div>
@@ -282,8 +303,9 @@ export function AdminPanel({
               {isPermissionError && (
                 <span className="text-[var(--ink)]">
                   Buka Firebase Console → proyek <strong>pembaca</strong> →{' '}
-                  <strong>Firestore Database → Rules</strong>, ganti isinya dengan aturan aplikasi,
-                  lalu klik <strong>Publish</strong>.
+                  <strong>Firestore Database → Rules</strong>, ganti isinya dengan aturan terbaru
+                  (mendukung fitur <strong>Akses penuh</strong>), lalu klik{' '}
+                  <strong>Publish</strong>.
                 </span>
               )}
             </div>
@@ -331,7 +353,7 @@ export function AdminPanel({
         <form
           onSubmit={handleAddSubmit}
           noValidate
-          className="grid grid-cols-1 gap-3 sm:grid-cols-[1.3fr_1fr_auto]"
+          className="grid grid-cols-1 gap-3 sm:grid-cols-[1.2fr_0.9fr_auto_auto]"
         >
           <input
             type="email"
@@ -353,6 +375,15 @@ export function AdminPanel({
             aria-label="Nama pembaca"
             className="font-sans-ui rounded-lg border border-[var(--line)] bg-[var(--surface-elevated)] px-3.5 py-2.5 text-sm text-[var(--ink)] placeholder:text-[var(--muted)]/70 focus:border-[var(--gold)] focus:outline-none"
           />
+          <select
+            value={newFullAccess ? 'full' : 'preview'}
+            onChange={(e) => setNewFullAccess(e.target.value === 'full')}
+            aria-label="Tingkat akses membaca"
+            className="font-sans-ui cursor-pointer rounded-lg border border-[var(--line)] bg-[var(--surface-elevated)] px-3 py-2.5 text-xs font-medium text-[var(--ink)] focus:border-[var(--gold)] focus:outline-none"
+          >
+            <option value="preview">Pratinjau (hlm. 3–91)</option>
+            <option value="full">Akses penuh (hlm. 3–231)</option>
+          </select>
           <button
             type="submit"
             className="font-sans-ui inline-flex cursor-pointer items-center justify-center gap-1.5 rounded-full bg-[#1c1747] px-5 py-2.5 text-xs font-medium whitespace-nowrap text-[#fff3d6] transition-colors duration-200 hover:bg-[#2c2564] dark:bg-[#f6c67a] dark:text-[#1b1634] dark:hover:bg-[#ffd58f]"
@@ -442,6 +473,22 @@ export function AdminPanel({
                       />
                       {STATUS_LABEL[req.status]}
                     </span>
+                    {req.status === 'approved' && (
+                      <>
+                        <span className="text-[var(--muted)]">·</span>
+                        {req.fullAccess ? (
+                          <span className="inline-flex items-center gap-1 text-xs font-medium text-[var(--gold)]">
+                            <Unlock className="h-3 w-3" aria-hidden="true" />
+                            Akses penuh (hlm. 3–231)
+                          </span>
+                        ) : (
+                          <span className="inline-flex items-center gap-1 text-xs text-[var(--muted)]">
+                            <Lock className="h-3 w-3" aria-hidden="true" />
+                            Pratinjau (hlm. 3–91)
+                          </span>
+                        )}
+                      </>
+                    )}
                   </div>
                   <p className="font-sans-ui mt-0.5 text-xs text-[var(--muted)] break-all">
                     {req.email} <span className="mx-1.5">·</span>{' '}
@@ -491,17 +538,46 @@ export function AdminPanel({
                   )}
 
                   {req.status === 'approved' && (
-                    <button
-                      type="button"
-                      onClick={() => {
-                        setConfirmRevokeId(confirmRevokeId === req.id ? null : req.id);
-                        setConfirmDeleteId(null);
-                        setRejectingId(null);
-                      }}
-                      className="inline-flex cursor-pointer items-center gap-1.5 rounded-full border border-[var(--line)] px-3.5 py-1.5 text-xs font-medium text-[var(--ink)] transition-colors duration-200 hover:bg-[var(--surface)]"
-                    >
-                      Cabut izin
-                    </button>
+                    <>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setConfirmRevokeId(null);
+                          setConfirmDeleteId(null);
+                          setRejectingId(null);
+                          onToggleFullAccess(req.id, !req.fullAccess);
+                        }}
+                        className={
+                          req.fullAccess
+                            ? 'inline-flex cursor-pointer items-center gap-1.5 rounded-full border border-[var(--line)] px-3.5 py-1.5 text-xs font-medium text-[var(--muted)] transition-colors duration-200 hover:bg-[var(--surface)] hover:text-[var(--ink)]'
+                            : 'inline-flex cursor-pointer items-center gap-1.5 rounded-full bg-[#1c1747] px-3.5 py-1.5 text-xs font-medium text-[#fff3d6] transition-colors duration-200 hover:bg-[#2c2564] dark:bg-[#f6c67a] dark:text-[#1b1634] dark:hover:bg-[#ffd58f]'
+                        }
+                      >
+                        {req.fullAccess ? (
+                          <>
+                            <Lock className="h-3.5 w-3.5" aria-hidden="true" />
+                            Kunci ke pratinjau
+                          </>
+                        ) : (
+                          <>
+                            <Unlock className="h-3.5 w-3.5" aria-hidden="true" />
+                            Buka akses penuh
+                          </>
+                        )}
+                      </button>
+
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setConfirmRevokeId(confirmRevokeId === req.id ? null : req.id);
+                          setConfirmDeleteId(null);
+                          setRejectingId(null);
+                        }}
+                        className="inline-flex cursor-pointer items-center gap-1.5 rounded-full border border-[var(--line)] px-3.5 py-1.5 text-xs font-medium text-[var(--ink)] transition-colors duration-200 hover:bg-[var(--surface)]"
+                      >
+                        Cabut izin
+                      </button>
+                    </>
                   )}
 
                   <button

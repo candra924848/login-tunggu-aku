@@ -22,6 +22,7 @@ import { PurchasePrompt } from './PurchasePrompt';
 
 interface NovelViewProps {
   session: AuthSession;
+  hasFullAccess: boolean;
   theme: ThemeMode;
   pendingCount: number;
   onToggleTheme: () => void;
@@ -39,6 +40,7 @@ const NAV_LINKS = [
 
 export function NovelView({
   session,
+  hasFullAccess,
   theme,
   pendingCount,
   onToggleTheme,
@@ -46,17 +48,20 @@ export function NovelView({
   onLogout,
 }: NovelViewProps) {
   const isAuthor = session.role === 'author';
+  const maxPage = hasFullAccess ? TOTAL_BOOK_PAGES : PREVIEW_MAX_PAGE;
   const [readerOpen, setReaderOpen] = useState(false);
-  const [savedPage, setSavedPage] = useState<number>(() => getSavedReaderPage(session.email));
+  const [savedPage, setSavedPage] = useState<number>(() =>
+    getSavedReaderPage(session.email, hasFullAccess)
+  );
   const [readerStartPage, setReaderStartPage] = useState<number>(() =>
-    getSavedReaderPage(session.email)
+    getSavedReaderPage(session.email, hasFullAccess)
   );
   const [purchaseModal, setPurchaseModal] = useState<{ open: boolean; chapterTitle?: string }>({
     open: false,
   });
 
   const openReaderAt = (page: number) => {
-    const safePage = Math.min(PREVIEW_MAX_PAGE, Math.max(PREVIEW_MIN_PAGE, page));
+    const safePage = Math.min(maxPage, Math.max(PREVIEW_MIN_PAGE, page));
     setReaderStartPage(safePage);
     setReaderOpen(true);
     window.scrollTo({ top: 0 });
@@ -67,6 +72,7 @@ export function NovelView({
       <NovelReader
         initialPage={readerStartPage}
         readerKey={session.email}
+        hasFullAccess={hasFullAccess}
         theme={theme}
         onToggleTheme={onToggleTheme}
         onBackToOverview={() => {
@@ -150,7 +156,11 @@ export function NovelView({
             <p className="font-sans-ui mt-5 text-sm font-light text-[#fff3d6]/90">
               Sebuah novel oleh <strong className="font-medium text-[#fff3d6]">{AUTHOR_NAME}</strong>
               {' · '}
-              <span className="tabular-nums">Pratinjau hlm. {PREVIEW_MIN_PAGE}–{PREVIEW_MAX_PAGE}</span>
+              <span className="tabular-nums">
+                {hasFullAccess
+                  ? `Edisi lengkap hlm. ${PREVIEW_MIN_PAGE}–${TOTAL_BOOK_PAGES}`
+                  : `Pratinjau hlm. ${PREVIEW_MIN_PAGE}–${PREVIEW_MAX_PAGE}`}
+              </span>
             </p>
 
             <div className="mt-7 flex flex-wrap gap-3">
@@ -161,16 +171,27 @@ export function NovelView({
               >
                 <BookOpen className="h-4 w-4" aria-hidden="true" />
                 {savedPage > PREVIEW_MIN_PAGE
-                  ? `Lanjut baca (hlm. ${savedPage})`
-                  : `Baca sekarang (hlm. ${PREVIEW_MIN_PAGE}–${PREVIEW_MAX_PAGE})`}
+                  ? `Lanjut baca (hlm. ${Math.min(savedPage, maxPage)})`
+                  : hasFullAccess
+                    ? `Baca sekarang (hlm. ${PREVIEW_MIN_PAGE}–${TOTAL_BOOK_PAGES})`
+                    : `Baca sekarang (hlm. ${PREVIEW_MIN_PAGE}–${PREVIEW_MAX_PAGE})`}
               </button>
-              <button
-                type="button"
-                onClick={() => setPurchaseModal({ open: true })}
-                className="font-sans-ui inline-block cursor-pointer rounded-full border border-[#fff3d6] px-5 py-3 text-sm font-normal text-[#fff3d6] transition-colors duration-200 hover:bg-[#fff3d6] hover:text-[#2a1f33]"
-              >
-                Beli lengkap · {BOOK_PRICE}
-              </button>
+              {hasFullAccess ? (
+                <a
+                  href="#sinopsis"
+                  className="font-sans-ui inline-block rounded-full border border-[#fff3d6] px-5 py-3 text-sm font-normal text-[#fff3d6] transition-colors duration-200 hover:bg-[#fff3d6] hover:text-[#2a1f33]"
+                >
+                  Lihat sinopsis
+                </a>
+              ) : (
+                <button
+                  type="button"
+                  onClick={() => setPurchaseModal({ open: true })}
+                  className="font-sans-ui inline-block cursor-pointer rounded-full border border-[#fff3d6] px-5 py-3 text-sm font-normal text-[#fff3d6] transition-colors duration-200 hover:bg-[#fff3d6] hover:text-[#2a1f33]"
+                >
+                  Beli lengkap · {BOOK_PRICE}
+                </button>
+              )}
             </div>
 
             {/* Quiet utility strip below hero CTAs */}
@@ -246,7 +267,9 @@ export function NovelView({
                 className="font-sans-ui inline-flex cursor-pointer items-center gap-2 text-sm font-medium text-[var(--accent)] underline-offset-4 hover:underline"
               >
                 <BookOpen className="h-4 w-4" aria-hidden="true" />
-                Buka naskah lengkap pratinjau (hlm. {PREVIEW_MIN_PAGE}–{PREVIEW_MAX_PAGE})
+                {hasFullAccess
+                  ? `Buka naskah lengkap (hlm. ${PREVIEW_MIN_PAGE}–${TOTAL_BOOK_PAGES})`
+                  : `Buka naskah lengkap pratinjau (hlm. ${PREVIEW_MIN_PAGE}–${PREVIEW_MAX_PAGE})`}
               </button>
             </div>
           </div>
@@ -330,12 +353,13 @@ export function NovelView({
               Bagian pertama
             </h2>
             <p className="font-sans-ui mb-7 text-xs text-[var(--muted)]">
-              Prolog dan Bab 1–4 terbuka sampai halaman {PREVIEW_MAX_PAGE}. Bab 5–16 tersedia di
-              edisi lengkap ({TOTAL_BOOK_PAGES} halaman).
+              {hasFullAccess
+                ? `Seluruh bab terbuka penuh untuk akun ini (hlm. ${PREVIEW_MIN_PAGE}–${TOTAL_BOOK_PAGES}).`
+                : `Prolog dan Bab 1–4 terbuka sampai halaman ${PREVIEW_MAX_PAGE}. Bab 5–16 tersedia di edisi lengkap (${TOTAL_BOOK_PAGES} halaman).`}
             </p>
             <ol className="relative pl-9 before:absolute before:top-2.5 before:bottom-2.5 before:left-[11px] before:w-px before:bg-[var(--gold)]/60">
               {CHAPTERS.map((chapter) => {
-                const isLocked = Boolean(chapter.locked);
+                const isLocked = Boolean(chapter.locked) && !hasFullAccess;
                 const fullLabel =
                   chapter.number === '—'
                     ? chapter.title
@@ -395,8 +419,9 @@ export function NovelView({
               Mulai membaca
             </h2>
             <p className="font-serif-editorial mt-3 text-lg italic text-[#fff3d6]/90">
-              Baca gratis sampai halaman {PREVIEW_MAX_PAGE} (akhir Bab 4). Untuk membaca sampai
-              halaman {TOTAL_BOOK_PAGES}, pesan edisi lengkapnya seharga {BOOK_PRICE}.
+              {hasFullAccess
+                ? `Akses penuh aktif untuk akun ini. Baca seluruh bagian pertama dari halaman ${PREVIEW_MIN_PAGE} sampai ${TOTAL_BOOK_PAGES}.`
+                : `Baca gratis sampai halaman ${PREVIEW_MAX_PAGE} (akhir Bab 4). Untuk membaca sampai halaman ${TOTAL_BOOK_PAGES}, pesan edisi lengkapnya seharga ${BOOK_PRICE}.`}
             </p>
             <div className="mt-7 flex flex-wrap items-center justify-center gap-3">
               <button
@@ -406,16 +431,20 @@ export function NovelView({
               >
                 <BookOpen className="h-4 w-4" aria-hidden="true" />
                 {savedPage > PREVIEW_MIN_PAGE
-                  ? `Lanjutkan hlm. ${savedPage}`
-                  : `Baca pratinjau (hlm. ${PREVIEW_MIN_PAGE}–${PREVIEW_MAX_PAGE})`}
+                  ? `Lanjutkan hlm. ${Math.min(savedPage, maxPage)}`
+                  : hasFullAccess
+                    ? `Baca lengkap (hlm. ${PREVIEW_MIN_PAGE}–${TOTAL_BOOK_PAGES})`
+                    : `Baca pratinjau (hlm. ${PREVIEW_MIN_PAGE}–${PREVIEW_MAX_PAGE})`}
               </button>
-              <button
-                type="button"
-                onClick={() => setPurchaseModal({ open: true })}
-                className="font-sans-ui inline-block cursor-pointer rounded-full border border-[#fff3d6]/80 px-6 py-3 text-sm text-[#fff3d6] transition-colors duration-200 hover:bg-[#fff3d6] hover:text-[#2a1f33]"
-              >
-                Beli novel lengkap · {BOOK_PRICE}
-              </button>
+              {!hasFullAccess && (
+                <button
+                  type="button"
+                  onClick={() => setPurchaseModal({ open: true })}
+                  className="font-sans-ui inline-block cursor-pointer rounded-full border border-[#fff3d6]/80 px-6 py-3 text-sm text-[#fff3d6] transition-colors duration-200 hover:bg-[#fff3d6] hover:text-[#2a1f33]"
+                >
+                  Beli novel lengkap · {BOOK_PRICE}
+                </button>
+              )}
             </div>
           </div>
         </section>

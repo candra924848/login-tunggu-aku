@@ -55,6 +55,7 @@ function parseAccessRequest(id: string, data: Record<string, unknown>): AccessRe
     message: typeof data.message === 'string' ? data.message : '',
     status,
     authorNote: typeof data.authorNote === 'string' ? data.authorNote : undefined,
+    fullAccess: data.fullAccess === true,
     requestedAt:
       typeof data.requestedAt === 'string' ? data.requestedAt : new Date().toISOString(),
     updatedAt: typeof data.updatedAt === 'string' ? data.updatedAt : new Date().toISOString(),
@@ -234,6 +235,7 @@ export default function App() {
         message: (rawMessage.trim() || currentRequest?.message || '').slice(0, MAX_MESSAGE_LENGTH),
         status: 'pending',
         authorNote: deleteField(),
+        fullAccess: deleteField(),
         requestedAt: now,
         updatedAt: now,
       });
@@ -324,6 +326,7 @@ export default function App() {
       await updateDoc(doc(db, COLLECTION_NAME, id), {
         status: 'rejected',
         authorNote: trimmed ? trimmed : deleteField(),
+        fullAccess: deleteField(),
         updatedAt: new Date().toISOString(),
       });
       setNotice('Permohonan telah ditolak.');
@@ -340,9 +343,31 @@ export default function App() {
       await updateDoc(doc(db, COLLECTION_NAME, id), {
         status: 'rejected',
         authorNote: 'Izin membaca dicabut penulis.',
+        fullAccess: deleteField(),
         updatedAt: new Date().toISOString(),
       });
       setNotice('Izin membaca berhasil dicabut.');
+    } catch (error) {
+      handleFirestoreError(error, OperationType.UPDATE, docPath);
+      setErrorMessage(translateFirebaseError(error));
+    }
+  };
+
+  const handleToggleFullAccess = async (id: string, nextFullAccess: boolean) => {
+    const docPath = `${COLLECTION_NAME}/${id}`;
+    setErrorMessage(null);
+    try {
+      await updateDoc(doc(db, COLLECTION_NAME, id), {
+        status: 'approved',
+        fullAccess: nextFullAccess,
+        authorNote: deleteField(),
+        updatedAt: new Date().toISOString(),
+      });
+      setNotice(
+        nextFullAccess
+          ? 'Akses penuh (hlm. 3–231) berhasil dibuka untuk pembaca ini.'
+          : 'Akses pembaca dikembalikan ke pratinjau (hlm. 3–91).'
+      );
     } catch (error) {
       handleFirestoreError(error, OperationType.UPDATE, docPath);
       setErrorMessage(translateFirebaseError(error));
@@ -361,7 +386,11 @@ export default function App() {
     }
   };
 
-  const handleAddPreApproved = async (rawEmail: string, rawName: string) => {
+  const handleAddPreApproved = async (
+    rawEmail: string,
+    rawName: string,
+    grantFullAccess: boolean
+  ) => {
     const email = normalizeEmail(rawEmail);
     const displayName = deriveDisplayName(email, rawName);
     const docPath = `${COLLECTION_NAME}/${email}`;
@@ -373,10 +402,15 @@ export default function App() {
         await updateDoc(doc(db, COLLECTION_NAME, email), {
           name: (rawName.trim() || existing.name).slice(0, MAX_NAME_LENGTH),
           status: 'approved',
+          ...(grantFullAccess ? { fullAccess: true } : { fullAccess: deleteField() }),
           authorNote: deleteField(),
           updatedAt: now,
         });
-        setNotice(`Izin untuk ${email} langsung disetujui.`);
+        setNotice(
+          grantFullAccess
+            ? `Izin akses penuh untuk ${email} langsung disetujui.`
+            : `Izin pratinjau untuk ${email} langsung disetujui.`
+        );
       } else {
         await setDoc(doc(db, COLLECTION_NAME, email), {
           email,
@@ -384,10 +418,15 @@ export default function App() {
           name: displayName,
           message: 'Diizinkan langsung oleh penulis',
           status: 'approved',
+          ...(grantFullAccess ? { fullAccess: true } : {}),
           requestedAt: now,
           updatedAt: now,
         });
-        setNotice(`${displayName} ditambahkan ke daftar pembaca diizinkan.`);
+        setNotice(
+          grantFullAccess
+            ? `${displayName} ditambahkan dengan akses penuh (hlm. 3–231).`
+            : `${displayName} ditambahkan ke daftar pembaca pratinjau.`
+        );
       }
     } catch (error) {
       handleFirestoreError(error, OperationType.WRITE, docPath);
@@ -397,6 +436,10 @@ export default function App() {
 
   const hasNovelAccess =
     session !== null && (session.role === 'author' || currentRequest?.status === 'approved');
+  const hasFullAccess =
+    session !== null &&
+    (session.role === 'author' ||
+      (currentRequest?.status === 'approved' && currentRequest?.fullAccess === true));
 
   return (
     <>
@@ -472,8 +515,11 @@ export default function App() {
               onApprove={(id) => void handleApprove(id)}
               onReject={(id, note) => void handleReject(id, note)}
               onRevoke={(id) => void handleRevoke(id)}
+              onToggleFullAccess={(id, fullAccess) => void handleToggleFullAccess(id, fullAccess)}
               onDelete={(id) => void handleDelete(id)}
-              onAddPreApproved={(email, name) => void handleAddPreApproved(email, name)}
+              onAddPreApproved={(email, name, fullAccess) =>
+                void handleAddPreApproved(email, name, fullAccess)
+              }
               onRetry={() => {
                 setErrorMessage(null);
                 setRetryNonce((n) => n + 1);
@@ -485,6 +531,7 @@ export default function App() {
       ) : (
         <NovelView
           session={session}
+          hasFullAccess={hasFullAccess}
           theme={theme}
           pendingCount={pendingCount}
           onToggleTheme={toggleTheme}

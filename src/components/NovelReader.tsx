@@ -9,6 +9,8 @@ import {
   Sun,
 } from 'lucide-react';
 import {
+  AUTHOR_INSTAGRAM,
+  AUTHOR_INSTAGRAM_URL,
   BOOK_PRICE,
   CHAPTERS,
   NOVEL_TITLE,
@@ -23,6 +25,7 @@ import { PurchasePrompt } from './PurchasePrompt';
 interface NovelReaderProps {
   initialPage: number;
   readerKey: string;
+  hasFullAccess: boolean;
   theme: ThemeMode;
   onToggleTheme: () => void;
   onBackToOverview: () => void;
@@ -36,12 +39,13 @@ const FONT_SIZES = [
   { label: 'Ekstra', className: 'text-[1.52rem] leading-[1.85]' },
 ];
 
-export function getSavedReaderPage(readerKey: string): number {
+export function getSavedReaderPage(readerKey: string, hasFullAccess: boolean): number {
+  const maxAllowed = hasFullAccess ? TOTAL_BOOK_PAGES : PREVIEW_MAX_PAGE;
   try {
     const raw = window.localStorage.getItem(`tadps_reader_page_${readerKey}`);
     const parsed = raw ? Number(raw) : NaN;
-    if (Number.isInteger(parsed) && parsed >= PREVIEW_MIN_PAGE && parsed <= PREVIEW_MAX_PAGE) {
-      return parsed;
+    if (Number.isInteger(parsed) && parsed >= PREVIEW_MIN_PAGE) {
+      return Math.min(maxAllowed, parsed);
     }
   } catch {
     // ignore storage errors
@@ -52,17 +56,22 @@ export function getSavedReaderPage(readerKey: string): number {
 export function NovelReader({
   initialPage,
   readerKey,
+  hasFullAccess,
   theme,
   onToggleTheme,
   onBackToOverview,
   onPageChange,
 }: NovelReaderProps) {
+  const maxReadablePage = hasFullAccess ? TOTAL_BOOK_PAGES : PREVIEW_MAX_PAGE;
+
   const clampedInitial = Math.min(
-    PREVIEW_MAX_PAGE,
+    maxReadablePage,
     Math.max(PREVIEW_MIN_PAGE, initialPage)
   );
 
   const [currentPage, setCurrentPage] = useState<number>(clampedInitial);
+  const [fullPages, setFullPages] = useState<PreviewPage[] | null>(null);
+  const [loadingFullPages, setLoadingFullPages] = useState<boolean>(false);
   const [showEndPrompt, setShowEndPrompt] = useState<boolean>(false);
   const [lockedModalTitle, setLockedModalTitle] = useState<string | null>(null);
   const [tocOpen, setTocOpen] = useState(false);
@@ -78,25 +87,58 @@ export function NovelReader({
   const [pageInput, setPageInput] = useState<string>(String(clampedInitial));
   const tocRef = useRef<HTMLDivElement>(null);
 
+  // Lazy-load pages 92–231 only when the author grants full access
+  useEffect(() => {
+    if (!hasFullAccess) {
+      setFullPages(null);
+      setLoadingFullPages(false);
+      if (currentPage > PREVIEW_MAX_PAGE) {
+        setCurrentPage(PREVIEW_MAX_PAGE);
+        setPageInput(String(PREVIEW_MAX_PAGE));
+      }
+      return;
+    }
+    let active = true;
+    setLoadingFullPages(true);
+    import('../data/novelFullPages')
+      .then((mod) => {
+        if (!active) return;
+        setFullPages(mod.FULL_PAGES);
+        setLoadingFullPages(false);
+        setShowEndPrompt(false);
+      })
+      .catch(() => {
+        if (active) setLoadingFullPages(false);
+      });
+    return () => {
+      active = false;
+    };
+  }, [hasFullAccess, currentPage]);
+
   const pageMap = useMemo(() => {
     const map = new Map<number, PreviewPage>();
     for (const p of PREVIEW_PAGES) {
       map.set(p.page, p);
     }
+    if (hasFullAccess && fullPages) {
+      for (const p of fullPages) {
+        map.set(p.page, p);
+      }
+    }
     return map;
-  }, []);
+  }, [hasFullAccess, fullPages]);
 
-  const pageData = pageMap.get(currentPage) ?? PREVIEW_PAGES[0];
+  const pageData = pageMap.get(currentPage) ?? null;
 
   const goToPage = useCallback(
     (target: number) => {
-      if (target > PREVIEW_MAX_PAGE) {
+      if (!hasFullAccess && target > PREVIEW_MAX_PAGE) {
         setShowEndPrompt(true);
         setTocOpen(false);
         window.scrollTo({ top: 0, behavior: 'smooth' });
         return;
       }
-      const next = Math.max(PREVIEW_MIN_PAGE, Math.min(PREVIEW_MAX_PAGE, target));
+      const next = Math.max(PREVIEW_MIN_PAGE, Math.min(maxReadablePage, target));
       setShowEndPrompt(false);
       setCurrentPage(next);
       setPageInput(String(next));
@@ -109,7 +151,7 @@ export function NovelReader({
       }
       window.scrollTo({ top: 0, behavior: 'smooth' });
     },
-    [onPageChange, readerKey]
+    [hasFullAccess, maxReadablePage, onPageChange, readerKey]
   );
 
   useEffect(() => {
@@ -124,7 +166,6 @@ export function NovelReader({
     }
   }, [fontIdx]);
 
-  // Close TOC dropdown on outside click
   useEffect(() => {
     if (!tocOpen) return;
     const handleClick = (e: MouseEvent) => {
@@ -136,7 +177,6 @@ export function NovelReader({
     return () => document.removeEventListener('mousedown', handleClick);
   }, [tocOpen]);
 
-  // Keyboard navigation
   useEffect(() => {
     const handleKey = (e: KeyboardEvent) => {
       const target = e.target as HTMLElement | null;
@@ -152,7 +192,9 @@ export function NovelReader({
 
       if (e.key === 'ArrowRight') {
         e.preventDefault();
-        if (!showEndPrompt) goToPage(currentPage + 1);
+        if (!showEndPrompt && (currentPage < maxReadablePage || !hasFullAccess)) {
+          goToPage(currentPage + 1);
+        }
       } else if (e.key === 'ArrowLeft') {
         e.preventDefault();
         if (showEndPrompt) {
@@ -165,14 +207,14 @@ export function NovelReader({
     };
     window.addEventListener('keydown', handleKey);
     return () => window.removeEventListener('keydown', handleKey);
-  }, [currentPage, goToPage, lockedModalTitle, showEndPrompt, tocOpen]);
+  }, [currentPage, goToPage, hasFullAccess, lockedModalTitle, maxReadablePage, showEndPrompt, tocOpen]);
 
   const progressPct = showEndPrompt
     ? 100
     : Math.max(
         2,
         Math.round(
-          ((currentPage - PREVIEW_MIN_PAGE) / (PREVIEW_MAX_PAGE - PREVIEW_MIN_PAGE)) * 100
+          ((currentPage - PREVIEW_MIN_PAGE) / (maxReadablePage - PREVIEW_MIN_PAGE)) * 100
         )
       );
 
@@ -185,6 +227,9 @@ export function NovelReader({
     }
     goToPage(Math.round(num));
   };
+
+  const atPreviewBoundary = !hasFullAccess && currentPage === PREVIEW_MAX_PAGE;
+  const atFullEnd = hasFullAccess && currentPage === TOTAL_BOOK_PAGES;
 
   return (
     <div className="min-h-screen bg-[var(--bg)] text-[var(--ink)] flex flex-col">
@@ -212,9 +257,11 @@ export function NovelReader({
               <span className="truncate font-medium">
                 {showEndPrompt
                   ? 'Akhir pratinjau (Hlm. 91)'
-                  : pageData.chapterLabel === pageData.chapterTitle
-                    ? pageData.chapterTitle
-                    : `${pageData.chapterLabel} — ${pageData.chapterTitle}`}
+                  : !pageData
+                    ? `Halaman ${currentPage}`
+                    : pageData.chapterLabel === pageData.chapterTitle
+                      ? pageData.chapterTitle
+                      : `${pageData.chapterLabel} — ${pageData.chapterTitle}`}
               </span>
               <ChevronDown className="h-3.5 w-3.5 shrink-0 text-[var(--muted)]" aria-hidden="true" />
             </button>
@@ -226,23 +273,29 @@ export function NovelReader({
                 className="absolute left-1/2 top-[calc(100%+8px)] z-40 max-h-[65vh] w-[min(92vw,340px)] -translate-x-1/2 overflow-y-auto rounded-2xl border border-[var(--line)] bg-[var(--surface)] p-2 shadow-[0_18px_48px_rgba(28,23,71,0.18)] dark:shadow-[0_18px_48px_rgba(0,0,0,0.5)]"
               >
                 <p className="font-sans-ui px-3 pt-2 pb-1.5 text-[11px] font-medium tracking-[0.04em] text-[var(--muted)]">
-                  Daftar isi · Pratinjau s.d. hlm. {PREVIEW_MAX_PAGE}
+                  {hasFullAccess
+                    ? `Daftar isi · Akses penuh (hlm. ${PREVIEW_MIN_PAGE}–${TOTAL_BOOK_PAGES})`
+                    : `Daftar isi · Pratinjau s.d. hlm. ${PREVIEW_MAX_PAGE}`}
                 </p>
                 <ul className="space-y-0.5">
                   {CHAPTERS.map((ch) => {
+                    const isLocked = Boolean(ch.locked) && !hasFullAccess;
                     const isCurrent =
-                      !showEndPrompt && !ch.locked && ch.chapterId === pageData.chapterId;
+                      !showEndPrompt &&
+                      !isLocked &&
+                      pageData !== null &&
+                      (ch.chapterId
+                        ? ch.chapterId === pageData.chapterId
+                        : ch.title === pageData.chapterTitle);
                     return (
                       <li key={`${ch.number}-${ch.title}`}>
                         <button
                           type="button"
                           onClick={() => {
-                            if (ch.locked) {
+                            if (isLocked) {
                               setTocOpen(false);
                               setLockedModalTitle(
-                                ch.number === '•' || ch.number === '—'
-                                  ? ch.title
-                                  : `Bab ${ch.number} — ${ch.title}`
+                                ch.number === '—' ? ch.title : `Bab ${ch.number} — ${ch.title}`
                               );
                             } else {
                               goToPage(ch.startPage);
@@ -251,7 +304,7 @@ export function NovelReader({
                           className={`flex w-full cursor-pointer items-center justify-between gap-2 rounded-xl px-3 py-2 text-left text-xs transition-colors ${
                             isCurrent
                               ? 'bg-[var(--accent)]/12 font-medium text-[var(--accent)]'
-                              : ch.locked
+                              : isLocked
                                 ? 'text-[var(--muted)] hover:bg-[var(--bg)]'
                                 : 'text-[var(--ink)] hover:bg-[var(--bg)]'
                           }`}
@@ -269,7 +322,7 @@ export function NovelReader({
                             )}
                           </span>
                           <span className="font-sans-ui inline-flex shrink-0 items-center gap-1 text-[11px] text-[var(--muted)] tabular-nums">
-                            {ch.locked && <Lock className="h-3 w-3" aria-hidden="true" />}
+                            {isLocked && <Lock className="h-3 w-3" aria-hidden="true" />}
                             {ch.startPage}
                           </span>
                         </button>
@@ -340,120 +393,161 @@ export function NovelReader({
           <article className="mx-auto max-w-[700px] px-5 pt-8 pb-12 sm:px-8 sm:pt-11">
             {/* Editorial paper surface */}
             <div className="rounded-2xl border border-[var(--line)] bg-[var(--surface)] px-6 py-9 shadow-[0_14px_45px_rgba(28,23,71,0.06)] dark:shadow-[0_14px_45px_rgba(0,0,0,0.28)] sm:px-12 sm:py-12 min-h-[580px] flex flex-col justify-between select-none">
-              <div>
-                {/* Running header matching book style */}
-                <div className="mb-8 text-center">
-                  <p className="font-serif-editorial text-xs italic text-[var(--muted)]">
-                    {NOVEL_TITLE}
+              {!pageData ? (
+                <div className="flex flex-1 flex-col items-center justify-center py-20 text-center">
+                  <div className="h-7 w-7 animate-spin rounded-full border-2 border-[var(--accent)]/25 border-t-[var(--accent)]" />
+                  <p className="font-sans-ui mt-4 text-xs text-[var(--muted)]">
+                    {loadingFullPages
+                      ? `Memuat halaman ${currentPage}…`
+                      : 'Menyiapkan halaman…'}
                   </p>
                 </div>
-
-                {/* Chapter opener heading */}
-                {pageData.isChapterStart && (
-                  <header className="mb-10 pt-2 text-center">
-                    {pageData.chapterLabel !== pageData.chapterTitle && (
-                      <p className="font-sans-ui mb-2 text-[11px] font-medium tracking-[0.2em] uppercase text-[var(--accent)]">
-                        {pageData.chapterLabel}
+              ) : (
+                <>
+                  <div>
+                    {/* Running header */}
+                    <div className="mb-8 text-center">
+                      <p className="font-serif-editorial text-xs italic text-[var(--muted)]">
+                        {NOVEL_TITLE}
                       </p>
-                    )}
-                    <h1 className="font-serif-editorial text-[clamp(2rem,4.5vw,2.6rem)] leading-[1.15] font-semibold italic text-[var(--ink)] [text-wrap:balance]">
-                      {pageData.chapterTitle}
-                    </h1>
-                    <div
-                      aria-hidden="true"
-                      className="mx-auto mt-5 flex w-36 items-center justify-center gap-3 text-[var(--accent)]/65"
-                    >
-                      <span className="h-px flex-1 bg-current" />
-                      <span className="h-1.5 w-1.5 rounded-full bg-current" />
-                      <span className="h-px flex-1 bg-current" />
                     </div>
-                  </header>
-                )}
 
-                {/* Page blocks */}
-                <div
-                  className={`font-serif-editorial ${FONT_SIZES[fontIdx].className} space-y-2.5 text-[var(--ink)]`}
-                >
-                  {pageData.blocks.map((block, bIdx) => {
-                    if (block.type === 'subheading') {
-                      return (
-                        <h2
-                          key={bIdx}
-                          className="pt-6 pb-2 text-center font-serif-editorial text-[1.28em] font-semibold italic text-[var(--accent)]"
-                        >
-                          {block.text}
-                        </h2>
-                      );
-                    }
-
-                    const isFirstAfterOpener =
-                      pageData.isChapterStart &&
-                      bIdx === 0 &&
-                      !block.continued;
-
-                    const isFirstAfterSubheading =
-                      bIdx > 0 && pageData.blocks[bIdx - 1].type === 'subheading';
-
-                    const shouldIndent =
-                      !block.continued && !isFirstAfterOpener && !isFirstAfterSubheading;
-
-                    return (
-                      <p
-                        key={bIdx}
-                        className={`${shouldIndent ? 'indent-7 sm:indent-8' : ''} ${
-                          isFirstAfterOpener ? 'prolog-drop' : ''
-                        } text-pretty`}
-                      >
-                        {block.runs.map((run, rIdx) =>
-                          run.italic ? (
-                            <em key={rIdx}>{run.text}</em>
-                          ) : (
-                            <span key={rIdx}>{run.text}</span>
-                          )
+                    {/* Chapter opener heading */}
+                    {pageData.isChapterStart && (
+                      <header className="mb-10 pt-2 text-center">
+                        {pageData.chapterLabel !== pageData.chapterTitle && (
+                          <p className="font-sans-ui mb-2 text-[11px] font-medium tracking-[0.2em] uppercase text-[var(--accent)]">
+                            {pageData.chapterLabel}
+                          </p>
                         )}
-                      </p>
-                    );
-                  })}
-                </div>
+                        <h1 className="font-serif-editorial text-[clamp(2rem,4.5vw,2.6rem)] leading-[1.15] font-semibold italic text-[var(--ink)] [text-wrap:balance]">
+                          {pageData.chapterTitle}
+                        </h1>
+                        <div
+                          aria-hidden="true"
+                          className="mx-auto mt-5 flex w-36 items-center justify-center gap-3 text-[var(--accent)]/65"
+                        >
+                          <span className="h-px flex-1 bg-current" />
+                          <span className="h-1.5 w-1.5 rounded-full bg-current" />
+                          <span className="h-px flex-1 bg-current" />
+                        </div>
+                      </header>
+                    )}
 
-                {/* Gentle cliffhanger divider on page 91 */}
-                {currentPage === PREVIEW_MAX_PAGE && (
-                  <div className="mt-10 border-t border-[var(--line)] pt-7 text-center">
-                    <p className="font-sans-ui inline-flex items-center gap-1.5 text-xs font-medium text-[var(--accent)]">
-                      <Lock className="h-3.5 w-3.5" aria-hidden="true" />
-                      Batas akhir pratinjau (halaman {PREVIEW_MAX_PAGE} dari {TOTAL_BOOK_PAGES})
-                    </p>
-                    <p className="font-serif-editorial mx-auto mt-2 max-w-md text-base italic text-[var(--muted)]">
-                      Bab 5 — Lena dan bab-bab selanjutnya tersedia pada novel lengkap seharga{' '}
-                      <span className="not-italic font-sans-ui text-sm font-medium text-[var(--ink)] tabular-nums">
-                        {BOOK_PRICE}
-                      </span>
-                      .
-                    </p>
-                    <button
-                      type="button"
-                      onClick={() => goToPage(PREVIEW_MAX_PAGE + 1)}
-                      className="font-sans-ui mt-5 inline-flex cursor-pointer items-center gap-2 rounded-full bg-[#1c1747] px-6 py-2.5 text-xs font-medium text-[#fff3d6] transition-colors hover:bg-[#2a2263] dark:bg-[#fff3d6] dark:text-[#1c1747] dark:hover:bg-white"
+                    {/* Page blocks */}
+                    <div
+                      className={`font-serif-editorial ${FONT_SIZES[fontIdx].className} space-y-2.5 text-[var(--ink)]`}
                     >
-                      Lanjut baca — Beli novel lengkap
-                    </button>
-                  </div>
-                )}
-              </div>
+                      {pageData.blocks.map((block, bIdx) => {
+                        if (block.type === 'subheading') {
+                          return (
+                            <h2
+                              key={bIdx}
+                              className="pt-6 pb-2 text-center font-serif-editorial text-[1.28em] font-semibold italic text-[var(--accent)]"
+                            >
+                              {block.text}
+                            </h2>
+                          );
+                        }
 
-              {/* Printed page footer */}
-              <footer className="mt-10 text-center">
-                <span className="font-serif-editorial text-sm text-[var(--muted)] tabular-nums">
-                  {currentPage}
-                </span>
-              </footer>
+                        const isFirstAfterOpener =
+                          pageData.isChapterStart &&
+                          bIdx === 0 &&
+                          !block.continued &&
+                          pageData.chapterId !== 'profil-penulis';
+
+                        const isFirstAfterSubheading =
+                          bIdx > 0 && pageData.blocks[bIdx - 1].type === 'subheading';
+
+                        const shouldIndent =
+                          !block.continued && !isFirstAfterOpener && !isFirstAfterSubheading;
+
+                        return (
+                          <p
+                            key={bIdx}
+                            className={`${shouldIndent ? 'indent-7 sm:indent-8' : ''} ${
+                              isFirstAfterOpener ? 'prolog-drop' : ''
+                            } text-pretty`}
+                          >
+                            {block.runs.map((run, rIdx) => {
+                              if (run.bold && run.italic) {
+                                return (
+                                  <strong key={rIdx} className="font-semibold">
+                                    <em>{run.text}</em>
+                                  </strong>
+                                );
+                              }
+                              if (run.bold) {
+                                return (
+                                  <strong key={rIdx} className="font-semibold">
+                                    {run.text}
+                                  </strong>
+                                );
+                              }
+                              if (run.italic) {
+                                return <em key={rIdx}>{run.text}</em>;
+                              }
+                              return <span key={rIdx}>{run.text}</span>;
+                            })}
+                          </p>
+                        );
+                      })}
+                    </div>
+
+                    {/* Cliffhanger prompt on page 91 for preview readers */}
+                    {atPreviewBoundary && (
+                      <div className="mt-10 border-t border-[var(--line)] pt-7 text-center">
+                        <p className="font-sans-ui inline-flex items-center gap-1.5 text-xs font-medium text-[var(--accent)]">
+                          <Lock className="h-3.5 w-3.5" aria-hidden="true" />
+                          Batas akhir pratinjau (halaman {PREVIEW_MAX_PAGE} dari {TOTAL_BOOK_PAGES})
+                        </p>
+                        <p className="font-serif-editorial mx-auto mt-2 max-w-md text-base italic text-[var(--muted)]">
+                          Bab 5 — Lena dan bab-bab selanjutnya tersedia pada novel lengkap seharga{' '}
+                          <span className="not-italic font-sans-ui text-sm font-medium text-[var(--ink)] tabular-nums">
+                            {BOOK_PRICE}
+                          </span>
+                          .
+                        </p>
+                        <button
+                          type="button"
+                          onClick={() => goToPage(PREVIEW_MAX_PAGE + 1)}
+                          className="font-sans-ui mt-5 inline-flex cursor-pointer items-center gap-2 rounded-full bg-[#1c1747] px-6 py-2.5 text-xs font-medium text-[#fff3d6] transition-colors hover:bg-[#2a2263] dark:bg-[#fff3d6] dark:text-[#1c1747] dark:hover:bg-white"
+                        >
+                          Lanjut baca — Beli novel lengkap
+                        </button>
+                      </div>
+                    )}
+
+                    {/* End of book note for full-access readers */}
+                    {atFullEnd && (
+                      <div className="mt-10 border-t border-[var(--line)] pt-7 text-center">
+                        <p className="font-serif-editorial text-lg italic text-[var(--ink)]">
+                          Terima kasih telah membaca Bagian Pertama sampai selesai.
+                        </p>
+                        <a
+                          href={AUTHOR_INSTAGRAM_URL}
+                          target="_blank"
+                          rel="noopener noreferrer"
+                          className="font-sans-ui mt-3 inline-block text-xs font-medium text-[var(--accent)] underline-offset-4 hover:underline"
+                        >
+                          Sapa penulis di Instagram {AUTHOR_INSTAGRAM}
+                        </a>
+                      </div>
+                    )}
+                  </div>
+
+                  {/* Printed page footer */}
+                  <footer className="mt-10 text-center">
+                    <span className="font-serif-editorial text-sm text-[var(--muted)] tabular-nums">
+                      {currentPage}
+                    </span>
+                  </footer>
+                </>
+              )}
             </div>
 
             {/* Bottom pagination & scrubber */}
-            <nav
-              aria-label="Navigasi halaman novel"
-              className="mt-6 space-y-4"
-            >
+            <nav aria-label="Navigasi halaman novel" className="mt-6 space-y-4">
               <div className="flex items-center justify-between gap-3">
                 <button
                   type="button"
@@ -483,24 +577,21 @@ export function NovelReader({
                     aria-label="Lompat ke halaman"
                     className="w-14 rounded-lg border border-[var(--line)] bg-[var(--surface)] px-2 py-1.5 text-center text-xs font-medium text-[var(--ink)] tabular-nums focus:border-[var(--accent)] focus:outline-none"
                   />
-                  <span className="tabular-nums whitespace-nowrap">
-                    / {PREVIEW_MAX_PAGE}
-                  </span>
+                  <span className="tabular-nums whitespace-nowrap">/ {maxReadablePage}</span>
                 </form>
 
                 <button
                   type="button"
                   onClick={() => goToPage(currentPage + 1)}
-                  className={`font-sans-ui inline-flex cursor-pointer items-center gap-1.5 rounded-full px-4 py-2 text-xs font-medium transition-colors ${
-                    currentPage === PREVIEW_MAX_PAGE
+                  disabled={atFullEnd}
+                  className={`font-sans-ui inline-flex cursor-pointer items-center gap-1.5 rounded-full px-4 py-2 text-xs font-medium transition-colors disabled:cursor-not-allowed disabled:opacity-40 ${
+                    atPreviewBoundary
                       ? 'bg-[#1c1747] text-[#fff3d6] hover:bg-[#2a2263] dark:bg-[#fff3d6] dark:text-[#1c1747] dark:hover:bg-white'
                       : 'border border-[var(--line)] bg-[var(--surface)] text-[var(--ink)] hover:border-[var(--accent)] hover:text-[var(--accent)]'
                   }`}
                 >
-                  <span>
-                    {currentPage === PREVIEW_MAX_PAGE ? 'Beli lengkap' : 'Berikutnya'}
-                  </span>
-                  {currentPage === PREVIEW_MAX_PAGE ? (
+                  <span>{atPreviewBoundary ? 'Beli lengkap' : 'Berikutnya'}</span>
+                  {atPreviewBoundary ? (
                     <Lock className="h-3.5 w-3.5" aria-hidden="true" />
                   ) : (
                     <ChevronRight className="h-4 w-4" aria-hidden="true" />
@@ -516,20 +607,21 @@ export function NovelReader({
                 <input
                   type="range"
                   min={PREVIEW_MIN_PAGE}
-                  max={PREVIEW_MAX_PAGE}
+                  max={maxReadablePage}
                   value={currentPage}
                   onChange={(e) => goToPage(Number(e.target.value))}
-                  aria-label="Geser halaman pratinjau"
+                  aria-label="Geser halaman"
                   className="h-1 flex-1 cursor-pointer appearance-none rounded-full bg-[var(--line)] accent-[var(--accent)]"
                 />
                 <span className="font-sans-ui text-[11px] text-[var(--muted)] tabular-nums">
-                  {PREVIEW_MAX_PAGE}
+                  {maxReadablePage}
                 </span>
               </div>
 
               <p className="font-sans-ui text-center text-[11px] text-[var(--muted)]">
-                Mode pratinjau (halaman {PREVIEW_MIN_PAGE}–{PREVIEW_MAX_PAGE} dari{' '}
-                {TOTAL_BOOK_PAGES}). Gunakan tombol panah kiri/kanan untuk berpindah halaman.
+                {hasFullAccess
+                  ? `Akses penuh aktif (halaman ${PREVIEW_MIN_PAGE}–${TOTAL_BOOK_PAGES}). Gunakan tombol panah kiri/kanan untuk berpindah halaman.`
+                  : `Mode pratinjau (halaman ${PREVIEW_MIN_PAGE}–${PREVIEW_MAX_PAGE} dari ${TOTAL_BOOK_PAGES}). Gunakan tombol panah kiri/kanan untuk berpindah halaman.`}
               </p>
             </nav>
           </article>

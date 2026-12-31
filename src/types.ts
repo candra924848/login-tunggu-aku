@@ -10,6 +10,7 @@ export interface AccessRequest {
   message: string;
   status: AccessStatus;
   authorNote?: string;
+  fullAccess?: boolean;
   requestedAt: string;
   updatedAt: string;
 }
@@ -45,6 +46,7 @@ export interface ChapterItem {
 export interface TextRun {
   text: string;
   italic?: boolean;
+  bold?: boolean;
 }
 
 export type PreviewPageBlock =
