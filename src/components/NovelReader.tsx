@@ -11,7 +11,8 @@ import {
 import {
   AUTHOR_INSTAGRAM,
   AUTHOR_INSTAGRAM_URL,
-  BOOK_PRICE,
+  BOOK_PRICE_ONLINE,
+  BOOK_PRICE_PRINT,
   CHAPTERS,
   NOVEL_TITLE,
   PREVIEW_MAX_PAGE,
@@ -502,9 +503,14 @@ export function NovelReader({
                           Batas akhir pratinjau (halaman {PREVIEW_MAX_PAGE} dari {TOTAL_BOOK_PAGES})
                         </p>
                         <p className="font-serif-editorial mx-auto mt-2 max-w-md text-base italic text-[var(--muted)]">
-                          Bab 5 — Lena dan bab-bab selanjutnya tersedia pada novel lengkap seharga{' '}
+                          Bab 5 — Lena dan bab-bab selanjutnya tersedia pada edisi lengkap: versi
+                          online{' '}
                           <span className="not-italic font-sans-ui text-sm font-medium text-[var(--ink)] tabular-nums">
-                            {BOOK_PRICE}
+                            {BOOK_PRICE_ONLINE}
+                          </span>{' '}
+                          atau versi cetak{' '}
+                          <span className="not-italic font-sans-ui text-sm font-medium text-[var(--ink)] tabular-nums">
+                            {BOOK_PRICE_PRINT}
                           </span>
                           .
                         </p>

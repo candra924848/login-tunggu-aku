@@ -5,7 +5,8 @@ import {
   AUTHOR_INSTAGRAM_URL,
   AUTHOR_NAME,
   AUTHOR_PEN_NAME,
-  BOOK_PRICE,
+  BOOK_PRICE_ONLINE,
+  BOOK_PRICE_PRINT,
   COVER_FRONT_SRC,
   NOVEL_TITLE,
   PREVIEW_MAX_PAGE,
@@ -28,6 +29,7 @@ export function PurchasePrompt({
   onBackToOverview,
 }: PurchasePromptProps) {
   const [copied, setCopied] = useState(false);
+  const [selectedEdition, setSelectedEdition] = useState<'online' | 'print'>('online');
 
   const handleCopyInstagram = async () => {
     try {
@@ -113,19 +115,63 @@ export function PurchasePrompt({
               )}
             </p>
 
-            {/* Clean hairline price row */}
-            <div className="mt-5 flex items-baseline justify-between gap-4 border-y border-[var(--line)] py-3.5">
-              <div>
-                <p className="font-sans-ui text-xs text-[var(--muted)]">
-                  Edisi lengkap (hlm. 1–{TOTAL_BOOK_PAGES})
-                </p>
-                <p className="font-serif-editorial text-sm italic text-[var(--muted)]">
-                  {AUTHOR_PEN_NAME} ({AUTHOR_NAME})
-                </p>
-              </div>
-              <p className="font-sans-ui text-xl font-semibold text-[var(--ink)] tabular-nums whitespace-nowrap">
-                {BOOK_PRICE}
+            {/* Edition options */}
+            <div
+              role="radiogroup"
+              aria-label="Pilih versi novel"
+              className="mt-5 space-y-2 border-y border-[var(--line)] py-3.5"
+            >
+              <p className="font-sans-ui text-[11px] font-medium tracking-[0.03em] text-[var(--muted)]">
+                Edisi lengkap (hlm. 1–{TOTAL_BOOK_PAGES}) · {AUTHOR_PEN_NAME} ({AUTHOR_NAME})
               </p>
+
+              <button
+                type="button"
+                role="radio"
+                aria-checked={selectedEdition === 'online'}
+                onClick={() => setSelectedEdition('online')}
+                className={`flex w-full cursor-pointer items-center justify-between gap-4 rounded-xl border px-3.5 py-2.5 text-left transition-colors ${
+                  selectedEdition === 'online'
+                    ? 'border-[var(--accent)] bg-[var(--accent)]/8'
+                    : 'border-[var(--line)] hover:border-[var(--accent)]/50'
+                }`}
+              >
+                <div className="min-w-0">
+                  <p className="font-sans-ui text-sm font-medium text-[var(--ink)]">
+                    Versi Online
+                  </p>
+                  <p className="font-sans-ui text-xs text-[var(--muted)]">
+                    Akses baca digital penuh di situs ini
+                  </p>
+                </div>
+                <p className="font-sans-ui shrink-0 text-base font-semibold text-[var(--ink)] tabular-nums whitespace-nowrap">
+                  {BOOK_PRICE_ONLINE}
+                </p>
+              </button>
+
+              <button
+                type="button"
+                role="radio"
+                aria-checked={selectedEdition === 'print'}
+                onClick={() => setSelectedEdition('print')}
+                className={`flex w-full cursor-pointer items-center justify-between gap-4 rounded-xl border px-3.5 py-2.5 text-left transition-colors ${
+                  selectedEdition === 'print'
+                    ? 'border-[var(--accent)] bg-[var(--accent)]/8'
+                    : 'border-[var(--line)] hover:border-[var(--accent)]/50'
+                }`}
+              >
+                <div className="min-w-0">
+                  <p className="font-sans-ui text-sm font-medium text-[var(--ink)]">
+                    Versi Cetak
+                  </p>
+                  <p className="font-sans-ui text-xs text-[var(--muted)]">
+                    Buku fisik lengkap
+                  </p>
+                </div>
+                <p className="font-sans-ui shrink-0 text-base font-semibold text-[var(--ink)] tabular-nums whitespace-nowrap">
+                  {BOOK_PRICE_PRINT}
+                </p>
+              </button>
             </div>
           </div>
 
@@ -137,8 +183,11 @@ export function PurchasePrompt({
               rel="noopener noreferrer"
               className="font-sans-ui inline-flex w-full items-center justify-center gap-2 rounded-full bg-[#1c1747] px-5 py-3 text-sm font-medium text-[#fff3d6] transition-colors duration-200 hover:bg-[#2a2263] dark:bg-[#fff3d6] dark:text-[#1c1747] dark:hover:bg-white"
             >
-              <span>Beli lewat Instagram {AUTHOR_INSTAGRAM}</span>
-              <ExternalLink className="h-3.5 w-3.5" aria-hidden="true" />
+              <span>
+                Pesan {selectedEdition === 'online' ? 'versi online' : 'versi cetak'} lewat Instagram{' '}
+                {AUTHOR_INSTAGRAM}
+              </span>
+              <ExternalLink className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
             </a>
 
             <button

@@ -2,7 +2,8 @@ import { useState } from 'react';
 import { BookOpen, Lock, LogOut, Moon, ShieldCheck, Sun } from 'lucide-react';
 import {
   AUTHOR_NAME,
-  BOOK_PRICE,
+  BOOK_PRICE_ONLINE,
+  BOOK_PRICE_PRINT,
   CHAPTERS,
   CHARACTERS,
   NOVEL_SHORT_TITLE,
@@ -189,7 +190,7 @@ export function NovelView({
                   onClick={() => setPurchaseModal({ open: true })}
                   className="font-sans-ui inline-block cursor-pointer rounded-full border border-[#fff3d6] px-5 py-3 text-sm font-normal text-[#fff3d6] transition-colors duration-200 hover:bg-[#fff3d6] hover:text-[#2a1f33]"
                 >
-                  Beli lengkap · {BOOK_PRICE}
+                  Beli lengkap · Mulai {BOOK_PRICE_ONLINE}
                 </button>
               )}
             </div>
@@ -421,7 +422,7 @@ export function NovelView({
             <p className="font-serif-editorial mt-3 text-lg italic text-[#fff3d6]/90">
               {hasFullAccess
                 ? `Akses penuh aktif untuk akun ini. Baca seluruh bagian pertama dari halaman ${PREVIEW_MIN_PAGE} sampai ${TOTAL_BOOK_PAGES}.`
-                : `Baca gratis sampai halaman ${PREVIEW_MAX_PAGE} (akhir Bab 4). Untuk membaca sampai halaman ${TOTAL_BOOK_PAGES}, pesan edisi lengkapnya seharga ${BOOK_PRICE}.`}
+                : `Baca gratis sampai halaman ${PREVIEW_MAX_PAGE} (akhir Bab 4). Untuk membaca sampai halaman ${TOTAL_BOOK_PAGES}, pilih edisi lengkap versi online (${BOOK_PRICE_ONLINE}) atau versi cetak (${BOOK_PRICE_PRINT}).`}
             </p>
             <div className="mt-7 flex flex-wrap items-center justify-center gap-3">
               <button
@@ -442,7 +443,7 @@ export function NovelView({
                   onClick={() => setPurchaseModal({ open: true })}
                   className="font-sans-ui inline-block cursor-pointer rounded-full border border-[#fff3d6]/80 px-6 py-3 text-sm text-[#fff3d6] transition-colors duration-200 hover:bg-[#fff3d6] hover:text-[#2a1f33]"
                 >
-                  Beli novel lengkap · {BOOK_PRICE}
+                  Beli novel lengkap · Mulai {BOOK_PRICE_ONLINE}
                 </button>
               )}
             </div>
